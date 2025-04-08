@@ -1,4 +1,4 @@
-# COS40005---Capstone-A
+# RealTimeEnergyCostCalculator (Project A - COS40005)
 
 ## Stage 1 (Semester 1)
 
