@@ -1,0 +1,10 @@
+tariff_path: '../data/tariffs_shell.csv'
+output_path: '../results/invoice_breakdown.csv'
+retail_peak_start: 7
+retail_peak_end: 19
+database:
+  table: 'energy_invoices'
+  schema: 'billing'
+network_charges:
+  peak_hours: [14, 15, 16, 17, 18] # random assumption if applicable
+  peak_component: 'LLVT2_Peak_Energy'

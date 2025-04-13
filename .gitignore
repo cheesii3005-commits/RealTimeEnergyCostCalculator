@@ -1,0 +1,16 @@
+# Ignore data files
+*/data/*
+
+# Ignore logs and YAML config files in docs
+*/docs/*.log
+
+# Ignore results directory
+*.csv
+*.xlsx
+
+# Ignore all parent directories
+/*/
+
+# Allow directories with 'current' in their name (case-insensitive)
+!current*/
+
