@@ -15,7 +15,6 @@ import sqlalchemy
 import logging
 from typing import Dict, Optional
 import calendar
-import math
 
 # logging config for debugging
 logging.basicConfig(filename='../docs/energy_billing.log', level=logging.INFO,
@@ -66,9 +65,8 @@ class EnergyBillingSystem:
         
         return tariffs.set_index('Component').to_dict(orient='index')
 
-    # should make tariff csv unit part more direct
-    # or hierarchical parsing for units
-    # like "c/kWh" -> "c" and "kWh"
+    # hierarchical parsing structure for units
+    # e.g., c/kWh => cents per kWh
     def _convert_units(self, value: float, unit: str, target_date: date) -> float:
         """Handle complex unit conversions with date awareness"""
         converted = float(value)
@@ -87,12 +85,10 @@ class EnergyBillingSystem:
         return converted
 
 
+    # Approach: Units does it all - with kWh and such will use the usages and where there isn't, use only the rates
     # Based on the clients feedback, they seem to want the users to be able to input additional data into the system
     # TODO: Modify the system to allow dynamic input of charges
     # Note: Summer incentive demand is calculated differently, only for summer months
-    # TODO: Observe and validate determination of max kva from LLVT2 peak demand
-    # Approach: Units does it all - with kWh and such will use the usages and where there isn't, use only the rates
-    # Conclusion: All units should be used for conversion AND determination of formulas
     def _calculate_component_charge(self, component: str, variables: dict, target_date: date) -> float:
         tariff = self.tariffs[component]
         unit_str = tariff['Unit'].lower()  # Process unit string in lowercase for consistency
@@ -105,6 +101,7 @@ class EnergyBillingSystem:
                 print(f"Skipping {component} as target date {target_date} is not in summer months: {summer_months}.")
                 return 0.0
 
+        # TODO: Observe and validate determination of max kva from LLVT2 peak demand
         if "kwh" in unit_str:
             # if unit contains kWh, use a usage-based calculation.
             usage_key = 'usage_total'  # default
@@ -157,7 +154,6 @@ class EnergyBillingSystem:
             f"  Tariff details: Rate = {tariff['Rate']} {tariff['Unit']}, Converted Rate = {rate}, Loss factor = {loss_factor}"
         )
         logging.info(debug_message)
-        print(debug_message)
 
         try:
             charge = eval(formula, {}, eval_vars)
@@ -220,7 +216,6 @@ class EnergyBillingSystem:
             peak_usage = df[peak_condition]['E (Usage kWh)'].sum()
             off_peak_usage = df[~peak_condition]['E (Usage kWh)'].sum()
             
-            # For network demand, assume max demand is provided
             max_kva = df['Max Demand kVA'].max() if 'Max Demand kVA' in df.columns else 0
             
             variables = {
@@ -240,7 +235,7 @@ class EnergyBillingSystem:
                 variables['max_kva'] = df[network_peak_condition]['KVA'].max()
 
             charges = {}
-            # Iterate through all tariffs (assume your component names are keys in the tariff dictionary)
+            # iterate through all tariffs 
             for component in self.tariffs:
                 try:
                     charge = self._calculate_component_charge(component, variables.copy(), target_date)
@@ -279,27 +274,3 @@ if __name__ == "__main__":
     print(f"Total: ${total:.2f}\n")
     
     billing_system.save_results(charges)
-
-"""
-Last run:
-chee7@chee7-Xunil:~/Swinburne/Sem5/COS40005/COS40005---Capstone-A/current/src$ python3 test.py --date 2023-08-01
-
-Daily Charges Breakdown for 2023-08-01:
-  VIC_Peak: $118.19
-  VIC_Off_Peak: $82.75
-  LRECs: $17.01
-  VEECs: $24.35
-  SRECs: $14.88
-  LLVT2_Peak_Energy: $39.47
-  LLVT2_Off_Peak_Energy: $27.99
-  LLVT2_Peak_Demand: $361.14
-  LLVT2_Summer_Incentive_Demand: $273.04
-  AEMO_Market_Fee: $0.02
-  AEMO_Ancillary_Fee_UFE: $0.00
-  AEMO_Market_Fee_Daily: $0.00
-  Meter_Charge: $6.58
-Total: $965.40
-
-# Note: Market fees and ancillary fees are not included in the total
-# Note: Network charges were not divided by number of days
-"""
