@@ -42,7 +42,7 @@ charge_formulas:
   usage_offpeak: "off_peak_usage * rate * loss_factor"
   usage_total: "total_usage * rate * loss_factor"
   fixed: "rate"
-  demand: "max_kva * rate"  # Removed division by dynamic_factor
+  demand: "max_kva * rate"
   environment: "total_usage * rate * loss_factor"
   network: "usage * rate"
 summer_months: [12, 1, 2]
