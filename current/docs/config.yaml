@@ -6,5 +6,43 @@ database:
   table: 'energy_invoices'
   schema: 'billing'
 network_charges:
-  peak_hours: [14, 15, 16, 17, 18] # random assumption if applicable
-  peak_component: 'LLVT2_Peak_Energy'
+  peak_hours: [14, 15, 16, 17, 18]
+  components:
+    - Network_Peak_Energy
+    - Network_OffPeak_Energy
+    - Network_Peak_Demand
+    - Network_Summer_Incentive_Demand
+unit_definitions:
+  c:
+    conversion_type: static
+    factor: 0.01
+  $:
+    conversion_type: static
+    factor: 1
+  kWh:
+    conversion_type: static
+    factor: 1
+  Mth:
+    conversion_type: dynamic
+    factor_function: days_in_month
+  year:
+    conversion_type: dynamic
+    factor_function: days_in_year
+  day:
+    conversion_type: static
+    factor: 1
+  kVA:
+    conversion_type: static
+    factor: 1
+  '/':
+    conversion_type: static
+    factor: 1
+charge_formulas:
+  usage_peak: "peak_usage * rate * loss_factor"
+  usage_offpeak: "off_peak_usage * rate * loss_factor"
+  usage_total: "total_usage * rate * loss_factor"
+  fixed: "rate"
+  demand: "max_kva * rate"  # Removed division by dynamic_factor
+  environment: "total_usage * rate * loss_factor"
+  network: "usage * rate"
+summer_months: [12, 1, 2]
