@@ -1,12 +1,3 @@
-"""
-Energy Billing System
-This script calculates energy charges based on usage data and tariff information.
-It includes functionalities for loading configuration, processing invoices, and saving results.
-Required files: usage data (Excel), tariff data (CSV), and configuration (YAML).
-
-Modified date: 2025-04-20
-Version: 1.2
-"""
 
 import argparse
 from datetime import datetime, date

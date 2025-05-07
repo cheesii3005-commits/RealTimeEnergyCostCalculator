@@ -71,6 +71,20 @@ class Invoice(Base):
     # (Optional) You can set up a relationship to TariffPlan if needed:
     plan = relationship("TariffPlan")
 
+class UnitDefinition(Base):
+    __tablename__ = 'unit_definitions'
+    id = Column(Integer, primary_key=True)
+    unit = Column(String(20), unique=True)
+    conversion_type = Column(String(20))  # static/dynamic
+    factor = Column(Float)
+    factor_function = Column(String(50))  # days_in_month, etc.
+
+class Formula(Base):
+    __tablename__ = 'formulas'
+    id = Column(Integer, primary_key=True)
+    charge_type = Column(String(20), unique=True)  # usage_peak, fixed, etc.
+    expression = Column(String(200))
+
 # Initialize the DB engine and session.
 DATABASE_URL = "postgresql+psycopg2://chung:chee7@localhost/test"
 engine = create_engine(DATABASE_URL)
