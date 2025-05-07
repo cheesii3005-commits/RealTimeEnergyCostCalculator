@@ -1,34 +1,37 @@
 from datetime import datetime
-from models import Session, TariffPlan, TariffComponent, Provider
+from models import Session, TariffPlan, Provider
 
 def get_user_input():
     session = Session()
     
-    # Get meter data path
-    data_path = input("Enter meter data file path: ").strip()
-    
-    # Get date
-    calc_date = datetime.strptime(
-        input("Date (YYYY-MM-DD): ").strip(), 
+    # Date Range
+    start_date = datetime.strptime(
+        input("Start Date (YYYY-MM-DD): ").strip(), 
+        "%Y-%m-%d"
+    ).date()
+    end_date = datetime.strptime(
+        input("End Date (YYYY-MM-DD): ").strip(), 
         "%Y-%m-%d"
     ).date()
     
-    # Select provider
+    # Provider and Plan Selection
     providers = session.query(Provider).all()
     print("\nProviders:")
     for i, p in enumerate(providers, 1):
         print(f"{i}. {p.name}")
-    provider = providers[int(input("Select provider: "))-1]
+    provider_idx = int(input("Select provider: ")) - 1
+    provider = providers[provider_idx]
     
-    # Select plan
     plans = session.query(TariffPlan).filter_by(provider_id=provider.id).all()
     print("\nTariff Plans:")
     for i, p in enumerate(plans, 1):
         print(f"{i}. {p.name}")
-    plan = plans[int(input("Select plan: "))-1]
+    plan_idx = int(input("Select plan: ")) - 1
+    plan = plans[plan_idx]
     
     return {
-        'data_path': data_path,
-        'calc_date': calc_date,
-        'plan_id': plan.id
+        'start_date': start_date,
+        'end_date': end_date,
+        'data_path': input("Meter data file path: ").strip(),
+        'plan_name': plan.name
     }

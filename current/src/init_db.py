@@ -1,62 +1,89 @@
+# Updated to handle new YAML structure
 import os
-import yaml
 from glob import glob
 import pandas as pd
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+import yaml
+import logging
 from models import Session, Region, Provider, TariffPlan, TariffComponent, UnitDefinition, Formula
 
 def load_configs(session):
-    # Load all YAML files from /config
-    config_dir = "../config"
-    for yaml_file in glob(f"{config_dir}/*.yaml"):
-        with open(yaml_file) as f:
-            config = yaml.safe_load(f)
-            # Store units
-            for unit, defn in config.get('unit_definitions', {}).items():
-                if not session.query(UnitDefinition).filter_by(unit=unit).first():
-                    session.add(UnitDefinition(
-                        unit=unit,
-                        conversion_type=defn['conversion_type'],
-                        factor=defn.get('factor', 1.0),
-                        factor_function=defn.get('factor_function')
-                    ))
-            # Store formulas
-            for charge_type, expr in config.get('charge_formulas', {}).items():
-                if not session.query(Formula).filter_by(charge_type=charge_type).first():
-                    session.add(Formula(
-                        charge_type=charge_type,
-                        expression=expr
-                    ))
-    session.commit()
+    with open("../config/config.yaml") as f:
+        config = yaml.safe_load(f)
+        
+        # Load Regions
+        for region_name, region_data in config['regions'].items():
+            region = session.query(Region).filter_by(name=region_name).first()
+            if not region:
+                region = Region(
+                    name=region_name,
+                    retail_peak_start=region_data['retail_peak_start'],
+                    retail_peak_end=region_data['retail_peak_end'],
+                    network_peak_hours=region_data['network_peak_hours'],
+                    loss_factor=region_data['loss_factor'],
+                    summer_months=region_data['summer_months']
+                )
+                session.add(region)
+        
+        # Load Providers and Tariff Plans
+        for provider_data in config['providers']:
+            provider = session.query(Provider).filter_by(name=provider_data['name']).first()
+            if not provider:
+                provider = Provider(name=provider_data['name'], type=provider_data['type'])
+                session.add(provider)
+        
+        for plan_data in config['tariff_plans']:
+            provider = session.query(Provider).filter_by(name=plan_data['provider']).first()
+            region = session.query(Region).filter_by(name=plan_data['region']).first()
+            
+            # Check if the plan already exists
+            plan = session.query(TariffPlan).filter_by(name=plan_data['name'], provider=provider, region=region).first()
+            if not plan:
+                plan = TariffPlan(
+                    name=plan_data['name'],
+                    provider=provider,
+                    region=region
+                )
+                session.add(plan)
+                session.commit()  # Commit the plan before adding components
+            
+            # Load components from CSV
+            df = pd.read_csv(plan_data['components_path'])
+            for _, row in df.iterrows():
+                logging.info(f"Adding component: {row['Component']} to plan: {plan.name}")
+                component = session.query(TariffComponent).filter_by(name=row['Component']).first()
+                if not component:
+                    component = TariffComponent(
+                        name=row['Component'],
+                        rate=row['Rate'],
+                        unit=row['Unit'],
+                        charge_type=row['ChargeType'],
+                        loss_factor=row.get('LossFactor', 1.0),
+                        plan=plan
+                    )
+                    session.add(component)
+                else:
+                    logging.warning(f"Component {row['Component']} already exists in the database.")
+        
+        # Load Units and Formulas
+        for unit, defn in config['unit_definitions'].items():
+            if not session.query(UnitDefinition).filter_by(unit=unit).first():
+                session.add(UnitDefinition(
+                    unit=unit,
+                    conversion_type=defn['conversion_type'],
+                    factor=defn.get('factor', 1.0),
+                    factor_function=defn.get('factor_function')
+                ))
+                
+        for charge_type, expr in config['charge_formulas'].items():
+            if not session.query(Formula).filter_by(charge_type=charge_type).first():
+                session.add(Formula(
+                    charge_type=charge_type,
+                    expression=expr
+                ))
+        
 
-def load_tariffs(session):
-    # Load all CSVs from /tariffs
-    tariff_dir = "../tariffs"
-    for csv_file in glob(f"{tariff_dir}/*.csv"):
-        provider_name = os.path.basename(csv_file).split('_')[0]  # "Shell_tariff.csv" → "Shell"
-        provider = session.query(Provider).filter_by(name=provider_name).first()
-        if not provider:
-            provider = Provider(name=provider_name, type="RETAILER")
-            session.add(provider)
-        
-        plan_name = os.path.splitext(os.path.basename(csv_file))[0]
-        plan = TariffPlan(name=plan_name, provider=provider, region=session.query(Region).first())
-        session.add(plan)
-        
-        df = pd.read_csv(csv_file)
-        for _, row in df.iterrows():
-            component = TariffComponent(
-                name=row['Component'],
-                rate=row['Rate'],
-                unit=row['Unit'],
-                charge_type=row['ChargeType'],
-                plan=plan
-            )
-            session.add(component)
-    session.commit()
+        session.commit()
 
 if __name__ == "__main__":
     session = Session()
     load_configs(session)
-    load_tariffs(session)
