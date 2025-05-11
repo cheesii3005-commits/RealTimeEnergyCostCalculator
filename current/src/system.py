@@ -62,8 +62,9 @@ class EnergyBillingSystem:
                 converted *= defn.factor
             elif defn.conversion_type == 'dynamic':
                 if defn.factor_function == 'days_in_month':
-                    days_in_period = calendar.monthrange(start_date.year, start_date.month)[1]
-                    converted *= (days_in_range / days_in_period)
+                    days_in_period = (end_date - start_date).days + 1
+                    days_in_month = calendar.monthrange(start_date.year, start_date.month)[1]
+                    converted *= (days_in_period / days_in_month)
                 elif defn.factor_function == 'days_in_year':
                     days_in_year = 366 if self._is_leap_year(start_date.year) else 365
                     converted *= (days_in_range / days_in_year)
@@ -89,8 +90,9 @@ class EnergyBillingSystem:
         logging.info(f"Filtered DataFrame: {df.head()}")
 
         # Calculate total usage and max demand
+        # TODO: Need to work on parsing for the columns
         total_usage = df['E (Usage kWh)'].sum()
-        max_kva = df['Max Demand kVA'].max() if 'Max Demand kVA' in df.columns else 0
+        max_kva = df['KVA'].max() if 'KVA' in df.columns else 0
         days_in_range = (end_date - start_date).days + 1
 
         logging.info(f"Total usage: {total_usage}, Max kVA: {max_kva}, Days in range: {days_in_range}")
@@ -119,7 +121,7 @@ class EnergyBillingSystem:
                 'off_peak_usage': total_usage - self._get_peak_usage(df, component),
                 'max_kva': max_kva,
                 'rate': rate,
-                'loss_factor': self.region.loss_factor,
+                'loss_factor': component.loss_factor or self.region.loss_factor,
                 'days': days_in_range
             }
 

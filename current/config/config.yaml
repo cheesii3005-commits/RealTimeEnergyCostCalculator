@@ -38,6 +38,9 @@ unit_definitions:
   kVA:
     conversion_type: static
     factor: 1
+  meter:
+    conversion_type: static
+    factor: 1
 
 charge_formulas:
   usage_peak: "peak_usage * rate * loss_factor"
@@ -46,6 +49,7 @@ charge_formulas:
   fixed: "rate"
   demand: "max_kva * rate"
   environment: "total_usage * rate * loss_factor"
-  network: "usage * rate"
+  network_peak: "peak_usage * rate * loss_factor"
+  network_offpeak: "off_peak_usage * rate * loss_factor"
   
 output_path: '../results/invoice_breakdown.csv'

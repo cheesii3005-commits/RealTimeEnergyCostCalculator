@@ -1,10 +1,18 @@
 # Updated to handle new YAML structure
 import os
+import sys
 from glob import glob
 import pandas as pd
 import yaml
 import logging
-from models import Session, Region, Provider, TariffPlan, TariffComponent, UnitDefinition, Formula
+from models import Session, engine, Base, Region, Provider, TariffPlan, TariffComponent, UnitDefinition, Formula
+
+def reset_database():
+    """Drop all tables and recreate them."""
+    logging.info("Dropping all tables...")
+    Base.metadata.drop_all(engine)
+    logging.info("Recreating all tables...")
+    Base.metadata.create_all(engine)
 
 def load_configs(session):
     with open("../config/config.yaml") as f:
@@ -85,5 +93,10 @@ def load_configs(session):
         session.commit()
 
 if __name__ == "__main__":
+    reset_flag = "--reset" in sys.argv  # Check if the reset flag is passed
     session = Session()
+    
+    if reset_flag:
+        reset_database()  # Drop and recreate all tables
+    
     load_configs(session)
