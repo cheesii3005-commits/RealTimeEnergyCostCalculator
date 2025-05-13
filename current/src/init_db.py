@@ -59,13 +59,16 @@ def load_configs(session):
             for _, row in df.iterrows():
                 logging.info(f"Adding component: {row['Component']} to plan: {plan.name}")
                 component = session.query(TariffComponent).filter_by(name=row['Component']).first()
+                loss_factor = row.get('LossFactor', 1.0)
+                if pd.isna(loss_factor):
+                    loss_factor = 1.0
                 if not component:
                     component = TariffComponent(
                         name=row['Component'],
                         rate=row['Rate'],
                         unit=row['Unit'],
                         charge_type=row['ChargeType'],
-                        loss_factor=row.get('LossFactor', 1.0),
+                        loss_factor=loss_factor,
                         plan=plan
                     )
                     session.add(component)

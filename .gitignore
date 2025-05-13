@@ -14,3 +14,17 @@
 # Allow directories with 'current' in their name (case-insensitive)
 !current*/
 
+.pyc
+__pycache__/
+*.egg-info/
+*.egg
+*.pyo
+*.pyd
+*.db
+*.sqlite
+*.DS_Store
+*.log
+*.out
+*.tmp
+
+

@@ -2,10 +2,11 @@
 Energy Billing System
 This script calculates energy charges based on usage data and tariff information.
 It includes functionalities for loading configuration, processing invoices, and saving results.
+Integrates with a database for storing tariff plans, units, and formulas.
 Required files: usage data (Excel), tariff data (CSV), and configuration (YAML).
 
-Modified date: 2025-04-20
-Version: 1.2
+Modified date: 2025-05-13
+Version: 2.1
 """
 
 import pandas as pd
@@ -48,15 +49,20 @@ class EnergyBillingSystem:
         return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
 
     def _convert_units(self, value: float, unit: str, start_date: date, end_date: date) -> float:
+        logging.info(f"Converting units: {unit}")
         converted = float(value)
         unit_parts = unit.split('/')
-        days_in_range = (end_date - start_date).days + 1  # Inclusive
+        days_in_range = (end_date - start_date).days + 1  # inclusive
         
         for part in unit_parts:
             part = part.strip()
             defn = self.unit_defs.get(part)
+            logging.info(f"Processing unit part: {part} (defn: {defn})")
+
             if not defn:
                 raise ValueError(f"Undefined unit: {part}")
+            
+            logging.info(f"Conversion: {converted} * {defn.factor} (type: {defn.conversion_type})")
             
             if defn.conversion_type == 'static':
                 converted *= defn.factor
@@ -73,7 +79,7 @@ class EnergyBillingSystem:
     def calculate_charges(self, data_path: str, start_date: date, end_date: date) -> Dict[str, float]:
         logging.info(f"Starting charge calculation for {start_date} to {end_date}")
         
-        # Load and filter data
+        # filter data
         try:
             df = pd.read_excel(data_path)
             df['ReadingDateTime'] = pd.to_datetime(df['ReadingDateTime'])
@@ -89,7 +95,7 @@ class EnergyBillingSystem:
         
         logging.info(f"Filtered DataFrame: {df.head()}")
 
-        # Calculate total usage and max demand
+        # calculate total usage and max demand
         # TODO: Need to work on parsing for the columns
         total_usage = df['E (Usage kWh)'].sum()
         max_kva = df['KVA'].max() if 'KVA' in df.columns else 0
@@ -101,12 +107,12 @@ class EnergyBillingSystem:
         for component in self.plan.tariff_components:
             logging.info(f"Processing component: {component.name}")
             
-            # Skip seasonal components if not applicable
+            # skip seasonal components if not applicable
             if "summer" in component.name.lower() and start_date.month not in self.region.summer_months:
                 logging.info(f"Skipping component {component.name} due to seasonal mismatch")
                 continue
             
-            # Convert rate
+            # convert rate
             try:
                 rate = self._convert_units(component.rate, component.unit, start_date, end_date)
                 logging.info(f"Converted rate for {component.name}: {rate}")
@@ -114,7 +120,8 @@ class EnergyBillingSystem:
                 logging.error(f"Error converting rate for {component.name}: {e}")
                 continue
             
-            # Prepare variables for formula evaluation
+            # process charge type
+            # loss factor might have missing values
             variables = {
                 'total_usage': total_usage,
                 'peak_usage': self._get_peak_usage(df, component),
@@ -125,6 +132,7 @@ class EnergyBillingSystem:
                 'days': days_in_range
             }
 
+            # debug
             debug_message = (
                 f"Calculating {component.name}:\n"
                 f"  Unit: {component.unit} => Determined usage type: {component.charge_type}\n"
@@ -134,7 +142,7 @@ class EnergyBillingSystem:
             )
             logging.info(debug_message)
             
-            # Get formula and calculate charge
+            # calculate charge from formula
             formula = self.formulas.get(component.charge_type.lower())
             if not formula:
                 logging.warning(f"No formula for {component.charge_type}")
@@ -155,18 +163,20 @@ class EnergyBillingSystem:
         if component.conditions and 'peak_hours' in component.conditions:
             peak_hours = component.conditions['peak_hours']
         else:
-            # Use retail_peak_start and retail_peak_end from the region
+            # from the region
             peak_hours = range(self.region.retail_peak_start, self.region.retail_peak_end + 1)
         
         return df[df['ReadingDateTime'].dt.hour.isin(peak_hours)]['E (Usage kWh)'].sum()
 
     def save_invoice(self, charges: Dict, start_date: date, end_date: date):
+        cleaned_charges = {k: (v if not pd.isna(v) else 0) for k, v in charges.items()}
+
         invoice = Invoice(
             calculation_date=datetime.now(),
             start_date=start_date,
             end_date=end_date,
-            total_amount=sum(charges.values()),
-            details=charges,
+            total_amount=sum(cleaned_charges.values()),
+            details=cleaned_charges,
             plan=self.plan
         )
         self.session.add(invoice)
