@@ -1,84 +1,59 @@
-# Ignore data files
-*/data/*
+# ---- PYTHON ----
+__pycache__/
+*.py[cod]
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.cache/
+.pytest_cache/
+.env
+.venv
+venv/
+env/
+*.sqlite3
+*.db
+migrations/
+instance/
+.DS_Store
 
-# Ignore logs and YAML config files in docs
-*/docs/*.log
+# VSCode Python
+.vscode/settings.json
+.vscode/launch.json
+.vscode/tasks.json
 
-# Ignore results directory
-*.csv
-*.xlsx
-
-# Ignore all parent directories
-/*/
-
-# Allow directories with 'current' in their name (case-insensitive)
-!current*/
-# Node
+# ---- NODE / JS / NPM ----
 node_modules/
-npm-debug.log
+npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-.pnpm-debug.log*
-.npm
-.yarn
-.yarn-integrity
 package-lock.json
-yarn.lock
-
-# Node environment
+.pnpm-debug.log
+coverage/
+dist/
+.next/
+out/
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
 
-# Coverage and testing
-coverage/
-.nyc_output/
-
-# Build and dist
-dist/
-build/
-
-# Python
-__pycache__/
-__pycache__
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual Environment
-venv/
-env/
-ENV/
-.env
-.venv
-env.bak/
-venv.bak/
-
-# IDE
-.idea/
-.vscode/
+# ---- GENERAL ----
+*.log
+*.pid
+*.seed
+*.bak
+*.tmp
 *.swp
 *.swo
-.project
-.pydevproject
-.settings/
 
-# Jupyter Notebook
-.ipynb_checkpoints
+# OS
+.DS_Store
+Thumbs.db
+
+# IDEs
+.idea/
+*.iml
+*.sublime-workspace
+*.sublime-project
