@@ -5,20 +5,26 @@
 */docs/*.log
 
 # Ignore results directory
-*.csv
 *.xlsx
 
-# Ignore all parent directories
-/*/
 
+*/*
+*/*__pycache__*/*
 # Allow directories with 'current' in their name (case-insensitive)
-!current*/
+!current/config/
+!current/outputs/
+!current/tariffs/
+!current/src/*
+!current/README.md
+!current/data/
+!current/requirements.txt
+!current/results/
 
-.pyc
-__pycache__/
+
 *.egg-info/
 *.egg
 *.pyo
+*.pyc
 *.pyd
 *.db
 *.sqlite
@@ -26,5 +32,3 @@ __pycache__/
 *.log
 *.out
 *.tmp
-
-
