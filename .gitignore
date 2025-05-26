@@ -14,11 +14,10 @@
 !current/config/
 !current/outputs/
 !current/tariffs/
-!current/src/*
+!/current/src/*
 !current/README.md
 !current/data/
 !current/requirements.txt
-!current/results/
 
 
 *.egg-info/
