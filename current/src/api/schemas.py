@@ -1,81 +1,101 @@
- # --- Pydantic Models for API request and response validation ---
 from pydantic import BaseModel
-from datetime import date
+from datetime import datetime, date, time
+from typing import Optional, List, Dict
+from decimal import Decimal
 
+class MeterReading(BaseModel):
+    id: Optional[int]
+    timestamp: datetime
+    meter_id: str
+    usage_kwh: Decimal
+    kva: Optional[Decimal]
+    category: str
+    zone: str
+    kwh_consumed: float
 
-class RegionBase(BaseModel):
-    region_name: str
-    loss_factor: float
-
-class UserBase(BaseModel):
+class TariffCategory(BaseModel):
+    id: Optional[int]
     name: str
-    email: str
+    description: Optional[str]
+
+class TariffComponent(BaseModel):
+    id: Optional[int]
+    category_id: int
+    effective_from: date
+    rater_per_unit: Decimal
+    unit_type: str
+    multiplier: Decimal
+    notes: Optional[str]
+    unit: str
+    region: int
+    loss_factor: Decimal
+    name: str
+    rate: float
+    charge_type: str
+    conditions: Optional[Dict]
+
+class TariffApplicability(BaseModel):
+    id: Optional[int]
+    category_id: int
+    zone: str
+    applicable_start: time
+    applicable_end: time
+    days_applicable: str
+
+class CostCalculation(BaseModel):
+    id: Optional[int]
+    reading_id: int
+    tariff_component_id: int
+    calculated_cost: Decimal
+    calculation_timestamp: datetime
+
+class MarketOpFee(BaseModel):
+    id: Optional[int]
+    fee_type: str
+    rate: Decimal
+    unit: str
+
+class MeterCharge(BaseModel):
+    id: Optional[int]
+    charge_amount: Decimal
+    interval: str
+    effective_from: date
+
+class Customer(BaseModel):
+    id: Optional[int]
+    company_name: str
+    contact: str
     address: str
-
-class MeterBase(BaseModel):
-    meter_serial: str
-    install_date: date
-    location: str
-    user_id: int
-
-class ClientBase(BaseModel):
-    name: str
     region_id: int
 
-class EnergyReadingBase(BaseModel):
-    timestamp: date
-    kwh_consumed: float
-    meter_id: int
+class Invoice(BaseModel):
+    id: Optional[int]
+    customer_id: int
+    period_start: date
+    period_end: date
+    total_cost: Decimal
 
-class CalcCostBase(BaseModel):
-    total_cost_consumption: float
-    energy_reading_id: int
-
-class TariffPlanBase(BaseModel):
-    supplier: str
-    plan_name: str
-    start_date: date
-    end_date: date
-    currency: str
-
-class TimeBlockBase(BaseModel):
-    time_range_start: str  # 'HH:MM:SS'
-    time_range_end: str
-    rate_per_kwh: float
-    block_type: str
-    tariff_plan_id: int
-
-class StandingChargeBase(BaseModel):
-    daily_charge: float
-    tariff_plan_id: int
-
-class LossFactorBase(BaseModel):
-    region: str
-    loss_multiplier: float
-    tariff_plan_id: int
-
-class InvoiceBase(BaseModel):
-    issue_date: date
-    due_date: date
-    total_cost: float
-    client_id: int
-    tariff_plan_id: int
-
-class InvoiceBreakdownItemBase(BaseModel):
-    kwh_used: float
-    amount: float
+class InvoiceBreakdown(BaseModel):
+    id: Optional[int]
     invoice_id: int
-    tariff_comp_id: int
+    component_id: int
+    units_used: Decimal
+    cost: Decimal
 
-class MetreReadingBase(BaseModel):
-    timestamp: date
-    kwh_used: float
-    client_id: int
-
-class TariffCompBase(BaseModel):
-    component_name: str
-    rate: float
-    unit: str
-    time_cat: str
-    is_peak: bool
+class Region(BaseModel):
+    id: int
+    region_name: str
     loss_factor: float
+    retail_peak_start: int
+    retail_peak_end: int
+    summer_months: List[int]
+
+class CalculationRequest(BaseModel):
+    customer_id: int
+    start_date: datetime
+    end_date: datetime
+
+class CalculationResult(BaseModel):
+    region: Region
+    tariff_components: List[TariffComponent]
+    meter_readings: List[MeterReading] 

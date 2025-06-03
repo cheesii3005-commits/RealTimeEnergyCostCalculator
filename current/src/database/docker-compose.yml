@@ -1,3 +1,15 @@
+# Energy Cost Calculator Database
+# To start: docker-compose up -d
+# To stop: docker-compose down
+# To view logs: docker logs energy_db
+# To access database:
+#   1. docker exec -it energy_db psql -U postgres -d energy_database
+#   2. Common commands:
+#      \dt - list all tables
+#      \d table_name - describe table
+#      SELECT * FROM table_name; - view data
+#      \q - quit
+
 services:
   postgres:
     image: postgres:latest
@@ -7,9 +19,16 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "5432:5432"
+      - "5432:5432"  # Host:Container port mapping
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data  # Persistent data storage
+      - ./schemaDB.sql:/docker-entrypoint-initdb.d/01-schema.sql  # Initial schema
+      - ./02-test-data.sql:/docker-entrypoint-initdb.d/02-test-data.sql  # Test data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 volumes:
-  postgres_data: 
+  postgres_data:  # Named volume for data persistence 
