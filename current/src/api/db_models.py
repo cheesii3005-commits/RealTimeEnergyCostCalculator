@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Float, Date, DateTime, Time,
-    Boolean, ForeignKey, DECIMAL, Text, Numeric
+    ForeignKey, DECIMAL, Text, Numeric
 )
 from sqlalchemy.orm import declarative_base, relationship
 from datetime import datetime
@@ -9,10 +9,11 @@ Base = declarative_base()
 
 class Region(Base):
     __tablename__ = 'regions'
-    regionID = Column(Integer, primary_key=True)
+    region_id = Column(Integer, primary_key=True)
     region_name = Column(Text)
     loss_factor = Column(DECIMAL(5,4))
     customers = relationship("Customer", back_populates="region")
+    tariff_components = relationship("TariffComponent", back_populates="region")
 
 class Customer(Base):
     __tablename__ = 'customers'
@@ -20,9 +21,10 @@ class Customer(Base):
     company_name = Column(Text)
     contact = Column(Text)
     address = Column(Text)
-    region_id = Column(Integer, ForeignKey('regions.regionID'))
+    region_id = Column(Integer, ForeignKey('regions.region_id'))
     region = relationship("Region", back_populates="customers")
     meter_readings = relationship("MeterReading", back_populates="customer")
+    invoices = relationship("Invoice", back_populates="customer")
 
 class MeterReading(Base):
     __tablename__ = 'meter_readings'
@@ -55,9 +57,11 @@ class TariffComponent(Base):
     multiplier = Column(Numeric, default=1.0)
     notes = Column(Text)
     unit = Column(Text)
-    region = Column(Integer, ForeignKey('regions.regionID'))
+    region_id = Column(Integer, ForeignKey('regions.region_id'))
     loss_factor = Column(DECIMAL(5,4))
+
     category = relationship("TariffCategory", back_populates="components")
+    region = relationship("Region", back_populates="tariff_components")
     cost_calculations = relationship("CostCalculation", back_populates="tariff_component")
     invoice_breakdowns = relationship("InvoiceBreakdown", back_populates="component")
 
@@ -69,15 +73,17 @@ class TariffApplicability(Base):
     applicable_start = Column(Time)
     applicable_end = Column(Time)
     days_applicable = Column(Text)
+
     category = relationship("TariffCategory", back_populates="applicability")
 
 class CostCalculation(Base):
-    __tablename__ = 'cost_Calculations'
+    __tablename__ = 'cost_calculations'
     id = Column(Integer, primary_key=True)
     reading_id = Column(Integer, ForeignKey('meter_readings.id'))
     tariff_component_id = Column(Integer, ForeignKey('tariff_components.id'))
     calculated_cost = Column(Numeric(10,2))
-    calculation_timestamp = Column(DateTime, default=datetime.now)
+    calculation_timestamp = Column(DateTime, default=datetime.utcnow)
+
     reading = relationship("MeterReading", back_populates="cost_calculations")
     tariff_component = relationship("TariffComponent", back_populates="cost_calculations")
 
@@ -102,7 +108,8 @@ class Invoice(Base):
     period_start = Column(Date)
     period_end = Column(Date)
     total_cost = Column(DECIMAL(12,4))
-    customer = relationship("Customer")
+
+    customer = relationship("Customer", back_populates="invoices")
     breakdowns = relationship("InvoiceBreakdown", back_populates="invoice")
 
 class InvoiceBreakdown(Base):
@@ -112,5 +119,6 @@ class InvoiceBreakdown(Base):
     component_id = Column(Integer, ForeignKey('tariff_components.id'))
     units_used = Column(DECIMAL(10,4))
     cost = Column(DECIMAL(10,4))
+
     invoice = relationship("Invoice", back_populates="breakdowns")
     component = relationship("TariffComponent", back_populates="invoice_breakdowns")

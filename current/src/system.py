@@ -5,26 +5,17 @@ It includes functionalities for loading configuration, processing invoices, and 
 Integrates with a database for storing tariff plans, units, and formulas.
 Required files: usage data (Excel), tariff data (CSV), and configuration (YAML).
 
-Modified date: 2025-05-13
-Version: 2.1
+Modified date: 2025-06-7
+Version: 3.0 (API Integration)
 """
-
 import pandas as pd
-from datetime import date, datetime
+import yaml
 import calendar
 import logging
-from typing import Dict, List
 import argparse
 import requests
-from models import (
-    RegionDTO, 
-    TariffComponentDTO, 
-    EnergyReadingDTO,
-    TariffPlanDTO,
-    UnitDefinitionDTO,
-    FormulaDTO,
-    InvoiceDTO
-)
+from datetime import date, datetime
+from typing import Dict
 
 logging.basicConfig(
     filename='../docs/energy_billing.log', 
@@ -32,28 +23,55 @@ logging.basicConfig(
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 
+BASE_URL = "http://localhost:8000"
+PEAK_HOURS = range(17, 22)  # hardcoded as not in DB
+
 class EnergyBillingSystem:
-    def __init__(self):
-        self.unit_defs: Dict[str, UnitDefinitionDTO] = {}
-        self.formulas: Dict[str, str] = {}
-        self.plan: TariffPlanDTO = None
-        self.region: RegionDTO = None
+    def __init__(self, customer_id: int):
+        self.customer_id = customer_id
+        self.plan = None
+        self.region = None
+        self.unit_defs = {}
+        self.formulas = {}
 
-    def load_plan(self, plan: TariffPlanDTO):
-        """Load tariff plan and associated data"""
-        self.plan = plan
-        self.region = plan.region
-        logging.info(f"Loaded tariff components: {[component.name for component in self.plan.tariff_components]}")
+    def load_config(self):
+        # Get customer
+        customer = requests.get(f"{BASE_URL}/customers").json()
+        customer = next(c for c in customer if c['id'] == self.customer_id)
 
-    def _get_dynamic_factor(self, factor_function: str, target_date: date) -> float:
-        if factor_function == 'days_in_month':
-            return calendar.monthrange(target_date.year, target_date.month)[1]
-        elif factor_function == 'days_in_year':
-            return 366 if self._is_leap_year(target_date.year) else 365
-        raise ValueError(f"Unknown factor function: {factor_function}")
+        # Get region from DB
+        self.region = requests.get(f"{BASE_URL}/regions/1").json()
 
-    def _is_leap_year(self, year: int) -> bool:
-        return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+        # YAML CONFIG
+        with open("../docs/config.yaml", "r") as f:
+            config = yaml.safe_load(f)
+
+        # Merge YAML region data (like summer_months, loss_factor, etc.)
+        yaml_region_data = config.get("regions", {}).get(self.region['region_name'])
+        if yaml_region_data:
+            self.region.update(yaml_region_data)
+
+        # Load formulas
+        self.formulas = config.get("charge_formulas", {})
+
+        # Load unit definitions
+        self.unit_defs = config.get("unit_definitions", {})
+
+        # Get tariff components
+        self.plan = {"id": 0}
+        self.plan["components"] = requests.get(
+            f"{BASE_URL}/tariff_components",
+            params={"region_id": self.region["region_id"]}
+        ).json()
+
+        # Load formulas
+        self.formulas = config.get("charge_formulas", {})
+
+        # Load unit definitions
+        self.unit_defs = config.get("unit_definitions", {})
+
+    def _is_leap_year(self, y: int):
+        return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
 
     def _convert_units(self, value: float, unit: str, start_date: date, end_date: date) -> float:
         logging.info(f"Converting units: {unit}")
@@ -64,213 +82,97 @@ class EnergyBillingSystem:
         for part in unit_parts:
             part = part.strip()
             defn = self.unit_defs.get(part)
-            logging.info(f"Processing unit part: {part} (defn: {defn})")
+            logging.info(f"Conversion: {converted} * {defn['factor']} (type: {defn['conversion_type']})")
+
 
             if not defn:
                 raise ValueError(f"Undefined unit: {part}")
             
-            logging.info(f"Conversion: {converted} * {defn.factor} (type: {defn.conversion_type})")
-            
-            if defn.conversion_type == 'static':
-                converted *= defn.factor
-            elif defn.conversion_type == 'dynamic':
-                if defn.factor_function == 'days_in_month':
+            logging.info(f"Conversion: {converted} * {defn['factor']} (type: {defn['conversion_type']})")
+
+            if defn['conversion_type'] == 'static':
+                converted *= defn['factor']
+            elif defn['conversion_type'] == 'dynamic':
+                if defn['factor_function'] == 'days_in_month':
                     days_in_period = (end_date - start_date).days + 1
                     days_in_month = calendar.monthrange(start_date.year, start_date.month)[1]
                     converted *= (days_in_period / days_in_month)
-                elif defn.factor_function == 'days_in_year':
+                elif defn['factor_function'] == 'days_in_year':
                     days_in_year = 366 if self._is_leap_year(start_date.year) else 365
                     converted *= (days_in_range / days_in_year)
+                    
         return converted
-    
-    def calculate_charges(self, readings: List[EnergyReadingDTO], start_date: date, end_date: date) -> Dict[str, float]:
-        logging.info(f"Starting charge calculation for {start_date} to {end_date}")
-        
-        # Convert readings to DataFrame for easier processing
-        df = pd.DataFrame([
-            {
-                'ReadingDateTime': r.timestamp,
-                'E (Usage kWh)': r.kwh_consumed,
-                'KVA': r.kva if r.kva is not None else 0
-            }
-            for r in readings
-        ])
-        
+
+    def fetch_usage_data(self, start: date, end: date) -> pd.DataFrame:
+        res = requests.get(f"{BASE_URL}/meter_readings", params={
+            "customer_id": self.customer_id,
+            "start": str(start),
+            "end": str(end)
+        })
+        df = pd.DataFrame(res.json())
         if df.empty:
-            logging.error(f"No data between {start_date} and {end_date}")
-            raise ValueError(f"No data between {start_date} and {end_date}")
-        
-        logging.info(f"Filtered DataFrame: {df.head()}")
+            raise ValueError("No usage data in given period")
+        df['ReadingDateTime'] = pd.to_datetime(df['timestamp'])
+        return df
 
-        # Calculate total usage and max demand
-        total_usage = df['E (Usage kWh)'].sum()
-        max_kva = df['KVA'].max() if 'KVA' in df.columns else 0
-        days_in_range = (end_date - start_date).days + 1
+    def _get_peak_usage(self, df: pd.DataFrame) -> float:
+        return df[df['ReadingDateTime'].dt.hour.isin(PEAK_HOURS)]['usage_kwh'].sum()
 
-        logging.info(f"Total usage: {total_usage}, Max kVA: {max_kva}, Days in range: {days_in_range}")
+    def calculate_charges(self, df: pd.DataFrame, start: date, end: date) -> Dict[str, float]:
+        # calculate total usage and max demand
 
+        total_usage = df['usage_kwh'].sum()
+        max_kva = df['kva'].max() if 'kva' in df.columns else 0
+        days = (end - start).days + 1
         charges = {}
-        for component in self.plan.tariff_components:
-            logging.info(f"Processing component: {component.name}")
-            
-            # Skip seasonal components if not applicable
-            if "summer" in component.name.lower() and start_date.month not in self.region.summer_months:
-                logging.info(f"Skipping component {component.name} due to seasonal mismatch")
+
+        for comp in self.plan['components']:
+            # skip seasonal components if not applicable
+            if "summer" in comp['category_name'].lower() and start.month not in self.region['summer_months']:
                 continue
             
-            # Convert rate
-            try:
-                rate = self._convert_units(component.rate, component.unit, start_date, end_date)
-                logging.info(f"Converted rate for {component.name}: {rate}")
-            except Exception as e:
-                logging.error(f"Error converting rate for {component.name}: {e}")
-                continue
-            
-            # Process charge type
+            # convert rate
+            rate = self._convert_units(comp['rate_per_unit'], comp['unit'], start, end)
             variables = {
                 'total_usage': total_usage,
-                'peak_usage': self._get_peak_usage(df, component),
-                'off_peak_usage': total_usage - self._get_peak_usage(df, component),
+                'peak_usage': self._get_peak_usage(df),
+                'off_peak_usage': total_usage - self._get_peak_usage(df),
                 'max_kva': max_kva,
                 'rate': rate,
-                'loss_factor': component.loss_factor or self.region.loss_factor,
-                'days': days_in_range
+                'loss_factor': comp['loss_factor'] or self.region['loss_factor'],
+                'days': days
             }
-
-            # Debug
-            debug_message = (
-                f"Calculating {component.name}:\n"
-                f"  Unit: {component.unit} => Determined usage type: {component.charge_type}\n"
-                f"  Using formula: {self.formulas.get(component.charge_type.lower())}\n"
-                f"  Evaluation variables: {variables}\n"
-                f"  Tariff details: Rate = {component.rate} {component.unit}, Converted Rate = {rate}, Loss factor = {self.region.loss_factor}"
-            )
-            logging.info(debug_message)
-            
-            # Calculate charge from formula
-            formula = self.formulas.get(component.charge_type.lower())
+            # calculate charge
+            charge_type = comp['unit_type']
+            formula = self.formulas.get(charge_type.lower())
             if not formula:
-                logging.warning(f"No formula for {component.charge_type}")
                 continue
-            
             try:
-                charge = eval(formula, {}, variables)
-                charges[component.name] = round(charge, 2)
-                logging.info(f"Charge for {component.name}: {charges[component.name]}")
+                charges[comp['category_name']] = round(eval(formula, {}, variables), 2)
             except Exception as e:
-                logging.error(f"Error calculating charge for {component.name}: {e}")
-        
-        logging.info(f"Final charges: {charges}")
+                logging.warning(f"Error in {comp['category_name']}: {e}")
+
         return charges
 
-    def _get_peak_usage(self, df: pd.DataFrame, component: TariffComponentDTO) -> float:
-        """Calculate peak usage based on component or region's peak hours."""
-        if component.conditions and 'peak_hours' in component.conditions:
-            peak_hours = range(
-                component.conditions['peak_hours']['start'],
-                component.conditions['peak_hours']['end'] + 1
-            )
-        else:
-            # From the region
-            peak_hours = range(self.region.retail_peak_start, self.region.retail_peak_end + 1)
-        
-        return df[df['ReadingDateTime'].dt.hour.isin(peak_hours)]['E (Usage kWh)'].sum()
-
-    def create_invoice(self, charges: Dict[str, float], start_date: date, end_date: date) -> InvoiceDTO:
-        """Create an invoice DTO from calculated charges"""
-        return InvoiceDTO(
-            calculation_date=datetime.now(),
-            start_date=start_date,
-            end_date=end_date,
-            total_amount=sum(charges.values()),
-            details=charges
-        )
-
-    def calculate_from_api(self, api_url: str, customer_id: int, start_date: date, end_date: date) -> InvoiceDTO:
-        """
-        Calculate energy charges using data from the API.
-        
-        Args:
-            api_url: Base URL of the API (e.g., "http://localhost:8000")
-            customer_id: ID of the customer to calculate charges for
-            start_date: Start date for the calculation period
-            end_date: End date for the calculation period
-            
-        Returns:
-            InvoiceDTO containing the calculated charges
-            
-        Raises:
-            requests.RequestException: If API request fails
-            ValueError: If API response is invalid
-        """
-        # Call API to get data
-        response = requests.post(
-            f"{api_url}/calculate/",
-            json={
-                "customer_id": customer_id,
-                "start_date": start_date.isoformat(),
-                "end_date": end_date.isoformat()
-            }
-        )
-        response.raise_for_status()  # Raise exception for bad status codes
-        api_data = response.json()
-
-        # Create DTOs from API response
-        self.region = RegionDTO(**api_data["region"])
-        tariff_components = [TariffComponentDTO(**tc) for tc in api_data["tariff_components"]]
-        readings = [EnergyReadingDTO(**mr) for mr in api_data["meter_readings"]]
-
-        # Create plan with components
-        self.plan = TariffPlanDTO(
-            region=self.region,
-            tariff_components=tariff_components
-        )
-
-        # Calculate charges using existing method
-        charges = self.calculate_charges(readings, start_date, end_date)
-        
-        # Create and return invoice
-        return self.create_invoice(charges, start_date, end_date)
-
 def main():
-    parser = argparse.ArgumentParser(description='Energy Billing Calculator')
-    parser.add_argument('--start', required=True, help='Start date (YYYY-MM-DD)')
-    parser.add_argument('--end', required=True, help='End date (YYYY-MM-DD)')
-    parser.add_argument('--data', help='Meter data file path (for file-based calculation)')
-    parser.add_argument('--plan', help='Tariff plan name (for file-based calculation)')
-    parser.add_argument('--api', action='store_true', help='Use API for calculation')
-    parser.add_argument('--api-url', default='http://localhost:8000', help='API base URL')
-    parser.add_argument('--customer-id', type=int, help='Customer ID (required for API calculation)')
-    
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--customer_id', required=True, type=int) # 1 EXISTS IN DB
+    parser.add_argument('--start', required=True) # YYYY-MM-DD
+    parser.add_argument('--end', required=True) # YYYY-MM-DD
     args = parser.parse_args()
-    start_date = date.fromisoformat(args.start)
-    end_date = date.fromisoformat(args.end)
-    
-    try:
-        billing = EnergyBillingSystem()
-        
-        if args.api:
-            if not args.customer_id:
-                raise ValueError("--customer-id is required when using --api")
-            invoice = billing.calculate_from_api(
-                api_url=args.api_url,
-                customer_id=args.customer_id,
-                start_date=start_date,
-                end_date=end_date
-            )
-        else:
-            if not args.data or not args.plan:
-                raise ValueError("Both --data and --plan are required for file-based calculation")
-            charges = billing.calculate_charges(args.data, start_date, end_date)
-            invoice = billing.create_invoice(charges, start_date, end_date)
-        
-        print(f"\nInvoice for {start_date} to {end_date}:")
-        for comp, amt in invoice.details.items():
-            print(f"  {comp}: ${amt:.2f}")
-        print(f"Total: ${invoice.total_amount:.2f}")
-    except Exception as e:
-        logging.error(f"Fatal error: {str(e)}")
-        print(f"Error: {e}")
+
+    billing = EnergyBillingSystem(args.customer_id)
+    billing.load_config()
+    start_date, end_date = date.fromisoformat(args.start), date.fromisoformat(args.end)
+    df = billing.fetch_usage_data(start_date, end_date)
+    charges = billing.calculate_charges(df, start_date, end_date)
+
+    print(f"\nCharges for customer {args.customer_id}, from {start_date} to {end_date}:") # TODO: ADD TO INVOICE TABLE USING ENDPOINT (AFTER CONFIRMING VALIDITY)
+    for k, v in charges.items():
+        print(f"  {k}: ${v:.2f}")
+    print(f"Total: ${sum(charges.values()):.2f}")
 
 if __name__ == "__main__":
     main()
+
+# must use by cli example: python system.py --customer_id 1 --start 2023-09-01 --end 2023-10-01

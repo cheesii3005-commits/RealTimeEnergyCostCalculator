@@ -1,101 +1,148 @@
 from pydantic import BaseModel
+from typing import Optional
 from datetime import datetime, date, time
-from typing import Optional, List, Dict
-from decimal import Decimal
 
-class MeterReading(BaseModel):
-    id: Optional[int]
+# --- GET SCHEMAS ---
+class RegionSchema(BaseModel):
+    region_id: int
+    region_name: str
+    loss_factor: float
+
+    class Config:
+        from_attributes = True
+
+class CustomerSchema(BaseModel):
+    id: int
+    company_name: str
+    contact: str
+    address: str
+    region_id: int
+
+    class Config:
+        from_attributes = True
+
+class MeterReadingSchema(BaseModel):
+    id: int
     timestamp: datetime
     meter_id: str
-    usage_kwh: Decimal
-    kva: Optional[Decimal]
+    usage_kwh: float
+    kva: float
     category: str
     zone: str
-    kwh_consumed: float
+    customer_id: int
 
-class TariffCategory(BaseModel):
-    id: Optional[int]
+    class Config:
+        from_attributes = True
+
+class TariffCategorySchema(BaseModel):
+    id: int
     name: str
     description: Optional[str]
 
-class TariffComponent(BaseModel):
-    id: Optional[int]
+    class Config:
+        from_attributes = True
+
+class TariffComponentSchema(BaseModel):
+    id: int
     category_id: int
     effective_from: date
-    rater_per_unit: Decimal
+    rate_per_unit: float
     unit_type: str
-    multiplier: Decimal
+    multiplier: float
     notes: Optional[str]
-    unit: str
-    region: int
-    loss_factor: Decimal
-    name: str
-    rate: float
-    charge_type: str
-    conditions: Optional[Dict]
+    unit: Optional[str]
+    region_id: int
+    loss_factor: float
 
-class TariffApplicability(BaseModel):
-    id: Optional[int]
+    class Config:
+        from_attributes = True
+        
+class TariffComponentWithCategorySchema(BaseModel):
+    id: int
+    category_id: int
+    category_name: str  # JOINED FIELD
+    effective_from: date
+    rate_per_unit: float
+    unit_type: str
+    multiplier: float
+    notes: Optional[str]
+    unit: Optional[str]
+    region_id: int
+    loss_factor: Optional[float] = None # nullable for now
+
+    class Config:
+        from_attributes = True
+        
+class TariffApplicabilitySchema(BaseModel):
+    id: int
     category_id: int
     zone: str
     applicable_start: time
     applicable_end: time
     days_applicable: str
 
-class CostCalculation(BaseModel):
-    id: Optional[int]
+    class Config:
+        from_attributes = True
+
+class CostCalculationSchema(BaseModel):
+    id: int
     reading_id: int
     tariff_component_id: int
-    calculated_cost: Decimal
+    calculated_cost: float
     calculation_timestamp: datetime
 
-class MarketOpFee(BaseModel):
-    id: Optional[int]
+    class Config:
+        from_attributes = True
+
+class MarketOpFeeSchema(BaseModel):
+    id: int
     fee_type: str
-    rate: Decimal
+    rate: float
     unit: str
 
-class MeterCharge(BaseModel):
-    id: Optional[int]
-    charge_amount: Decimal
+    class Config:
+        from_attributes = True
+
+class MeterChargeSchema(BaseModel):
+    id: int
+    charge_amount: float
     interval: str
     effective_from: date
 
-class Customer(BaseModel):
-    id: Optional[int]
-    company_name: str
-    contact: str
-    address: str
-    region_id: int
+    class Config:
+        from_attributes = True
 
-class Invoice(BaseModel):
-    id: Optional[int]
+class InvoiceSchema(BaseModel):
+    id: int
     customer_id: int
     period_start: date
     period_end: date
-    total_cost: Decimal
+    total_cost: float
 
-class InvoiceBreakdown(BaseModel):
-    id: Optional[int]
+    class Config:
+        from_attributes = True
+
+class InvoiceBreakdownSchema(BaseModel):
+    id: int
     invoice_id: int
     component_id: int
-    units_used: Decimal
-    cost: Decimal
+    units_used: float
+    cost: float
 
-class Region(BaseModel):
-    id: int
-    region_name: str
-    loss_factor: float
-    retail_peak_start: int
-    retail_peak_end: int
-    summer_months: List[int]
+    class Config:
+        from_attributes = True
 
-class CalculationRequest(BaseModel):
+# --- POST SCHEMAS ---
+from typing import List
+
+class InvoiceBreakdownCreate(BaseModel):
+    component_id: int
+    units_used: float
+    cost: float
+
+class InvoiceCreate(BaseModel):
     customer_id: int
-    start_date: datetime
-    end_date: datetime
-
-class CalculationResult(BaseModel):
-    region: Region
-    tariff_components: List[TariffComponent]
-    meter_readings: List[MeterReading] 
+    period_start: date
+    period_end: date
+    total_cost: float
+    breakdowns: List[InvoiceBreakdownCreate]

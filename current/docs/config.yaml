@@ -29,9 +29,11 @@ unit_definitions:
   Mth:
     conversion_type: dynamic
     factor_function: days_in_month
+    factor: 1
   year:
     conversion_type: dynamic
     factor_function: days_in_year
+    factor: 1
   day:
     conversion_type: static
     factor: 1
