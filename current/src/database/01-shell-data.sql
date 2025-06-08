@@ -57,20 +57,35 @@ INSERT INTO tariff_components (
 (12, '2025-01-01', 0.0394, 'usage', 1.0, NULL, 'c/kWh', 1, 1.0596),
 (13, '2025-01-01', 2400.0000, 'fixed', 1.0, NULL, '$/meter/year', 1, NULL);
 
--- 4. Optional: Insert dummy tariff applicability (can be extended)
+-- 4. Insert dummy tariff applicability (can be extended)
 INSERT INTO tariff_applicability (category_id, zone, applicable_start, applicable_end, days_applicable) VALUES
 (1, 'VIC', '07:00', '19:00', 'Mon-Fri'),
 (2, 'VIC', '19:00', '07:00', 'All');
 
--- 5. Optional: Market Operator Fees
+-- 5. Market Operator Fees
 INSERT INTO market_op_fees (fee_type, rate, unit) VALUES
 ('UFE', 0.001234, 'kWh'),
 ('Daily Fee', 0.056789, 'day');
 
--- 6. Optional: Meter Charge
+-- 6. Meter Charge
 INSERT INTO meter_charges (charge_amount, interval, effective_from) VALUES
 (2400.00, 'year', '2025-01-01');
 
--- 7. Optional: Insert dummy invoice
+-- 7. Insert dummy invoice
 INSERT INTO invoices (customer_id, period_start, period_end, total_cost) VALUES
-(1, '2025-01-01', '2025-01-31', 1000.00);
+(1, '2025-01-01', '2025-01-31', 517.84);
+
+-- 8. Insert dummy invoice breakdown
+-- Insert invoice breakdowns
+INSERT INTO invoice_breakdown (invoice_id, component_id, units_used, cost)
+VALUES 
+    (1, 1, 120.00, ROUND(120.00 * 11.5511 / 100, 4)), -- VIC_Peak
+    (1, 2, 80.00,  ROUND(80.00 * 8.088 / 100, 4)),    -- VIC_Off_Peak
+    (1, 3, 200.00, ROUND(200.00 * 0.9663 / 100, 4)),  -- LRECs
+    (1, 4, 200.00, ROUND(200.00 * 1.3831 / 100, 4)),  -- VEECs
+    (1, 5, 200.00, ROUND(200.00 * 0.8451 / 100, 4)),  -- SRECs
+    (1, 6, 120.00, ROUND(120.00 * 4.09 / 100, 4)),    -- LLVT2_Peak_Energy
+    (1, 7, 80.00,  ROUND(80.00 * 2.9 / 100, 4)),      -- LLVT2_Off_Peak_Energy
+    (1, 8, 30.00,  ROUND(30.00 * 11.6, 4)),           -- LLVT2_Peak_Demand ($/kVA)
+    (1, 9, 15.00,  ROUND(15.00 * 8.77, 4)),           -- LLVT2_Summer_Incentive_Demand
+    (1, 10, 200.00, ROUND(200.00 * 2.1756 / 100, 4)); -- AEMO_Market_Fee

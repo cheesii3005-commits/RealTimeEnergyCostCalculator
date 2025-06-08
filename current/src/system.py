@@ -42,7 +42,7 @@ class EnergyBillingSystem:
         # Get region from DB
         self.region = requests.get(f"{BASE_URL}/regions/1").json()
 
-        # YAML CONFIG
+        # YAML CONFIG - Placeholder, unsure how these should be fetched
         with open("../docs/config.yaml", "r") as f:
             config = yaml.safe_load(f)
 
@@ -120,7 +120,11 @@ class EnergyBillingSystem:
 
     def calculate_charges(self, df: pd.DataFrame, start: date, end: date) -> Dict[str, float]:
         # calculate total usage and max demand
-
+        print("== COMPONENTS IN PLAN ==")
+        for comp in self.plan['components']:
+            print(f"{comp['category_name']} ({comp['unit_type']}) - {comp['id']}")
+        print("== END COMPONENTS IN PLAN ==")
+        
         total_usage = df['usage_kwh'].sum()
         max_kva = df['kva'].max() if 'kva' in df.columns else 0
         days = (end - start).days + 1
@@ -172,6 +176,33 @@ def main():
         print(f"  {k}: ${v:.2f}")
     print(f"Total: ${sum(charges.values()):.2f}")
 
+    # POST INVOICE
+    # Build breakdowns payload
+    breakdowns_payload = []
+    for comp in billing.plan['components']:
+        name = comp['category_name']
+        if name in charges:
+            breakdowns_payload.append({
+                "component_id": comp['id'],
+                "units_used": 1,  # Placeholder, unsure how these should be fetched
+                "cost": charges[name]
+            })
+
+    invoice_payload = {
+        "customer_id": args.customer_id,
+        "period_start": args.start,
+        "period_end": args.end,
+        "total_cost": round(sum(charges.values()), 2),
+        "breakdowns": breakdowns_payload
+    }
+
+    # Send to API
+    res = requests.post(f"{BASE_URL}/invoices", json=invoice_payload)
+    if res.status_code == 200:
+        print(f"✅ Invoice created. ID: {res.json()['invoice_id']}")
+    else:
+        print(f"❌ Failed to create invoice: {res.status_code} - {res.text}")
+        
 if __name__ == "__main__":
     main()
 

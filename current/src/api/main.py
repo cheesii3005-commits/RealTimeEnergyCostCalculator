@@ -30,7 +30,7 @@ from schemas import (
     RegionSchema, CustomerSchema, MeterReadingSchema, TariffCategorySchema,
     TariffApplicabilitySchema, CostCalculationSchema,
     MarketOpFeeSchema, MeterChargeSchema, InvoiceSchema, InvoiceBreakdownSchema, 
-    TariffComponentWithCategorySchema,
+    TariffComponentWithCategorySchema, CustomerInvoiceDetailSchema,     
     # POST SCHEMAS
     InvoiceCreate, InvoiceBreakdownCreate
 )
@@ -188,6 +188,46 @@ def get_invoices(customer_id: int, db: Session = Depends(get_db)):
 def get_invoice_breakdowns(db: Session = Depends(get_db)):
     return db.query(InvoiceBreakdown).all()
 
+@app.get("/customer/{customer_id}/invoice-details", response_model=CustomerInvoiceDetailSchema)
+def get_customer_invoice_details(customer_id: int, db: Session = Depends(get_db)):
+    # Get the latest invoice for the customer
+    invoice = db.query(Invoice).filter(Invoice.customer_id == customer_id).order_by(Invoice.period_end.desc()).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="No invoice found for this customer")
+    
+    # Get invoice breakdowns
+    breakdowns = db.query(InvoiceBreakdown).filter(InvoiceBreakdown.invoice_id == invoice.id).all()
+    
+    # Get customer's region
+    customer = db.query(Customer).filter(Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    
+    # Get tariff components for the customer's region
+    tariff_components = (
+        db.query(
+            TariffComponent.id,
+            TariffComponent.category_id,
+            TariffCategory.name.label("category_name"),
+            TariffComponent.effective_from,
+            TariffComponent.rate_per_unit,
+            TariffComponent.unit_type,
+            TariffComponent.multiplier,
+            TariffComponent.notes,
+            TariffComponent.unit,
+            TariffComponent.region_id,
+            TariffComponent.loss_factor,
+        )
+        .join(TariffCategory, TariffCategory.id == TariffComponent.category_id)
+        .filter(TariffComponent.region_id == customer.region_id)
+        .all()
+    )
+    
+    return {
+        "invoice": invoice,
+        "breakdowns": breakdowns,
+        "tariff_components": tariff_components
+    }
 
 ### --- POST ENDPOINTS ---
 @app.post("/invoices")
