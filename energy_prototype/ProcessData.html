@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="ProcessData.css">
+    <title>Instant Cost Calculations - Real-Time Energy Cost Analytics System</title>
+</head>
+
+<body>
+    <header class="header">
+        <div class="logo">
+            <img src="logo1.png" alt="Logo" />
+            <div class="logo-text">
+                <span class="logo-title">Real-Time Energy Cost</span>
+                <span class="logo-subtitle">Analytics System</span>
+            </div>
+        </div>
+        <nav class="nav">
+            <a href="home.html">Home</a>
+            <a href="#">Help</a>
+            <a href="#">Support</a>
+            <button class="btn btn-primary">Start Now</button>
+        </nav>
+    </header>
+
+    <main class="container">
+        <div class="steps">
+            <div class="step">
+                <div class="step-number">1</div>
+                <div class="step-label">Upload Data</div>
+            </div>
+            <div class="step-connector"></div>
+            <div class="step active">
+                <div class="step-number">2</div>
+                <div class="step-label">Process Data</div>
+            </div>
+            <div class="step-connector"></div>
+            <div class="step">
+                <div class="step-number">3</div>
+                <div class="step-label">View Analysis</div>
+            </div>
+        </div>
+
+        <h1 class="page-title">Instant Cost Calculations</h1>
+        <p class="page-description">
+            Let's quickly calculate your energy costs based on your provider and usage period.
+            Follow the simple steps below to get a clear breakdown of your energy expenses.
+        </p>
+
+        <div class="card">
+            <!-- Conversational Interface -->
+            <div class="conversation-container">
+                <div class="message system">
+                    <div class="message-bubble">
+                        Hey there! Let's work out your energy costs. I'll ask you a few simple questions to get started.
+                        👋
+                    </div>
+                </div>
+
+                <!-- Multi-step Form -->
+                <div class="form-container">
+                    <!-- Step 1: Provider Selection -->
+                    <div class="form-step active" id="step1">
+                        <div class="message system">
+                            <div class="message-bubble">
+                                First things first – who's your provider?
+                            </div>
+                        </div>
+
+                        <div class="input-container">
+                            <div class="provider-list">
+                                <div class="provider-option" data-provider="Origin Energy">
+                                    <div class="provider-logo">⚡</div>
+                                    <div class="provider-name">Origin Energy</div>
+                                </div>
+                                <div class="provider-option" data-provider="AGL">
+                                    <div class="provider-logo">⚡</div>
+                                    <div class="provider-name">AGL</div>
+                                </div>
+                                <div class="provider-option" data-provider="Energy Australia">
+                                    <div class="provider-logo">⚡</div>
+                                    <div class="provider-name">Energy Australia</div>
+                                </div>
+                                <div class="provider-option" data-provider="Other">
+                                    <div class="provider-logo">+</div>
+                                    <div class="provider-name">Other</div>
+                                </div>
+                            </div>
+
+                            <div id="otherProviderInput" style="display: none;">
+                                <input type="text" class="input-field" id="providerName"
+                                    placeholder="Enter your provider's name">
+                            </div>
+
+                            <div class="button-group">
+                                <button class="btn btn-primary" id="nextToStep2" disabled>Next</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Step 2: Date Range -->
+                    <div class="form-step" id="step2">
+                        <div class="message system">
+                            <div class="message-bubble">
+                                Great! Now, from which date should we start?
+                            </div>
+                        </div>
+
+                        <div class="input-container">
+                            <input type="date" class="input-field" id="startDate">
+
+                            <div class="button-group">
+                                <button class="btn btn-outline" id="backToStep1">Back</button>
+                                <button class="btn btn-primary" id="nextToStep3" disabled>Next</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Step 3: End Date -->
+                    <div class="form-step" id="step3">
+                        <div class="message system">
+                            <div class="message-bubble">
+                                And what's the end date for your usage period?
+                            </div>
+                        </div>
+
+                        <div class="input-container">
+                            <input type="date" class="input-field" id="endDate">
+
+                            <div class="button-group">
+                                <button class="btn btn-outline" id="backToStep2">Back</button>
+                                <button class="btn btn-primary" id="nextToStep4" disabled>Next</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Step 4: User Name -->
+                    <div class="form-step" id="step4">
+                        <div class="message system">
+                            <div class="message-bubble">
+                                One last thing - what's your name? This helps us personalize your report.
+                            </div>
+                        </div>
+
+                        <div class="input-container">
+                            <input type="text" class="input-field" id="userName" placeholder="Enter your name">
+
+                            <div class="button-group">
+                                <button class="btn btn-outline" id="backToStep3">Back</button>
+                                <button class="btn btn-primary" id="calculateCosts" disabled>Calculate My Costs</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Loading State -->
+                    <div class="form-step" id="loadingStep">
+                        <div class="loading">
+                            <div class="loading-spinner"></div>
+                            <p>Crunching your numbers...</p>
+                        </div>
+                    </div>
+
+                    <!-- Results -->
+                    <div class="form-step" id="resultsStep">
+                        <div class="message system">
+                            <div class="message-bubble">
+                                All done! Here's what we found for you, <span id="resultUserName">User</span> 👇
+                            </div>
+                        </div>
+
+                        <div class="result-card">
+                            <div class="result-title">Energy Cost Summary</div>
+
+                            <div class="result-item">
+                                <span class="result-label">Provider:</span>
+                                <span class="result-value" id="resultProvider">Origin Energy</span>
+                            </div>
+
+                            <div class="result-item">
+                                <span class="result-label">Period:</span>
+                                <span class="result-value" id="resultPeriod">Jan 1, 2025 - Feb 1, 2025</span>
+                            </div>
+
+                            <div class="result-item">
+                                <span class="result-label">Total Usage:</span>
+                                <span class="result-value" id="resultUsage">325 kWh</span>
+                            </div>
+
+                            <div class="result-item">
+                                <span class="result-label">Unit Price:</span>
+                                <span class="result-value" id="resultUnitPrice">$0.28/kWh</span>
+                            </div>
+
+                            <div class="result-item">
+                                <span class="result-label">Charges:</span>
+                                <span class="result-value" id="resultCharges">$91.00</span>
+                            </div>
+
+                            <div class="result-item">
+                                <span class="result-label">Loss Factor:</span>
+                                <span class="result-value" id="resultLossFactor">1.06</span>
+                            </div>
+
+                            <div class="result-item">
+                                <span class="result-label">Total (Ex. GST):</span>
+                                <span class="result-value" id="resultExGST">$96.46</span>
+                            </div>
+
+                            <div class="result-item">
+                                <span class="result-label">Total for <span id="resultName">User</span>:</span>
+                                <span class="result-value" id="resultTotal">$106.11</span>
+                            </div>
+                        </div>
+
+                        <div class="button-group">
+                            <button class="btn btn-outline" id="recalculate">Recalculate</button>
+                            <button class="btn btn-primary" id="nextToAnalysis">Next: View Full Analysis</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        © Real-Time Energy Cost Analytics System 2025
+    </footer>
+    <script src="ProcessData.js"></script>
+</body>
+
+</html>

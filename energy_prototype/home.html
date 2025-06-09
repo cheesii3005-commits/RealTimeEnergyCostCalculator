@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Energy Cost Analytics System</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="container header-container">
+            <div class="logo-container">
+                <img src="logo1.png" alt="Real-Time Energy Cost Analytics System" class="logo">
+                <div class="logo-text">
+                    <h2>Real-Time</h2>
+                    <h2>Energy Cost</h2>
+                    <h2>Analytics System</h2>
+                </div>
+            </div>
+            <nav class="nav-menu">
+                <a href="#" class="nav-link">Help</a>
+                <div class="dropdown">
+                    <a href="#" class="nav-link">Support  <i class="fas fa-chevron-down"></i></a>
+                    <div class="dropdown-content">
+                        <a href="#">Contact Us</a>
+                        <a href="#">FAQs</a>
+                        <a href="#">Documentation</a>
+                    </div>
+                </div>
+                <a href="#" class="btn btn-primary" id="startNowBtn">Start Now</a>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Hero Section -->
+    <section class="hero-section">
+        <div class="container hero-container">
+            <div class="hero-text">
+                <h1 class="hero-title">Transform Energy Insights</h1>
+                <h1 class="hero-subtitle">Analyze Costs Instantly</h1>
+                <h1 class="hero-title">Optimize Your Energy Usage</h1>
+                <p class="hero-description">
+                    Unlock the power of your energy data with our intuitive dashboard. Effortlessly upload your 
+                    energy meter data files, initiate precise cost calculations, and receive clear, actionable 
+                    insights into your energy expenses. Our platform simplifies the complexities of energy 
+                    billing, breaking down consumption, demand, and regulatory charges into an easy-to-read 
+                    format, all designed to empower your decision-making.
+                </p>
+                <div class="hero-buttons">
+                    <a href="#" class="btn btn-primary" id="heroStartNowBtn">Start Now</a>
+                    <a href="DataUpload.html" class="btn btn-secondary">Upload Data</a>
+                    <a href="#" class="btn btn-outline">Learn More</a>
+                </div>
+            </div>
+            <div class="hero-image">
+                <img src="dashboard.png" alt="Energy Dashboard Preview" class="dashboard-preview">
+            </div>
+        </div>
+    </section>
+
+    <!-- Features Section -->
+    <section class="features-section">
+        <div class="container">
+            <h2 class="section-title">Empower Your Energy Management with Real-Time Analytics</h2>
+            <p class="section-subtitle">Unlock comprehensive energy cost insights for just $150/month.</p>
+            
+            <div class="features-container">
+                <div class="features-image">
+                    <img src="features.png" alt="Person analyzing energy data" class="analysis-img">
+                </div>
+                
+                <div class="features-grid">
+                    <div class="feature-card">
+                        <div class="feature-icon blue-bg">
+                            <i class="fas fa-upload"></i>
+                        </div>
+                        <h3 class="feature-title">Seamless Data Upload</h3>
+                        <p class="feature-description">
+                            Easily upload your energy meter data in CSV or Excel formats, 
+                            streamlining the process for quick insights.
+                        </p>
+                    </div>
+                    
+                    <div class="feature-card">
+                        <div class="feature-icon orange-bg">
+                            <i class="fas fa-calculator"></i>
+                        </div>
+                        <h3 class="feature-title">Instant Cost Calculations</h3>
+                        <p class="feature-description">
+                            Trigger swift calculations to receive accurate breakdowns of
+                            your energy costs, tailored to your usage patterns.
+                        </p>
+                    </div>
+                    
+                    <div class="feature-card">
+                        <div class="feature-icon pink-bg">
+                            <i class="fas fa-table"></i>
+                        </div>
+                        <h3 class="feature-title">Clear Cost Breakdown</h3>
+                        <p class="feature-description">
+                            View a detailed table of consumption, demand, and
+                            regulatory charges, simplifying your energy billing decisions.
+                        </p>
+                    </div>
+                    
+                    <div class="feature-card">
+                        <div class="feature-icon cyan-bg">
+                            <i class="fas fa-user"></i>
+                        </div>
+                        <h3 class="feature-title">User-Friendly Experience</h3>
+                        <p class="feature-description">
+                            Navigate effortlessly through our clean design, with clear labels
+                            guiding you at every step of the process.
+                        </p>
+                    </div>
+                    
+                    <div class="feature-card">
+                        <div class="feature-icon gray-bg">
+                            <i class="fas fa-bug"></i>
+                        </div>
+                        <h3 class="feature-title">Error Notification System</h3>
+                        <p class="feature-description">
+                            Receive instant feedback with clear messages if there are
+                            issues with your uploads, ensuring a smooth user journey.
+                        </p>
+                    </div>
+                    
+                    <div class="feature-card">
+                        <div class="feature-icon purple-bg">
+                            <i class="fas fa-chart-line"></i>
+                        </div>
+                        <h3 class="feature-title">Future-Ready Features</h3>
+                        <p class="feature-description">
+                            Lay the groundwork for advanced analytics and insights,
+                            with more features being developed for enhanced energy management.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Contact Form Section -->
+    <section class="contact-section">
+        <div class="container">
+            <div class="contact-wrapper">
+                <div class="contact-sidebar">
+                    <h3>CONNECT WITH US</h3>
+                    <h2>Your Energy Insights Matter!</h2>
+                    
+                    <div class="contact-info">
+                        <div class="contact-item">
+                            <div class="contact-icon">
+                                <i class="fas fa-map-marker-alt"></i>
+                            </div>
+                            <div class="contact-text">
+                                <h4>Our Office</h4>
+                                <p>Melbourne, Australia</p>
+                            </div>
+                        </div>
+                        
+                        <div class="contact-item">
+                            <div class="contact-icon">
+                                <i class="fas fa-envelope"></i>
+                            </div>
+                            <div class="contact-text">
+                                <h4>Email Us</h4>
+                                <p>info@realtimeenergyanalytics.com</p>
+                            </div>
+                        </div>
+                        
+                        <div class="contact-item">
+                            <div class="contact-icon">
+                                <i class="fas fa-phone"></i>
+                            </div>
+                            <div class="contact-text">
+                                <h4>Talk to Us</h4>
+                                <p>(034) 588-8888</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="contact-form">
+                    <form id="contactForm">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="firstName">First Name</label>
+                                <input type="text" id="firstName" name="firstName" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="lastName">Last Name</label>
+                                <input type="text" id="lastName" name="lastName" required>
+                            </div>
+                        </div>
+                        
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="email">Email</label>
+                                <input type="email" id="email" name="email" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="phone">Phone Number</label>
+                                <input type="tel" id="phone" name="phone">
+                            </div>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="message">Your Message</label>
+                            <textarea id="message" name="message" rows="4"></textarea>
+                        </div>
+                        
+                        <button type="submit" class="btn btn-primary btn-block">START EMPOWERING YOUR ENERGY MANAGEMENT TODAY</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <div class="footer-content">
+                <div class="footer-branding">
+                    <img src="logo.png" alt="Real-Time Energy Cost Analytics System" class="footer-logo">
+                    <p>A simple, clean dashboard for energy cost calculations.</p>
+                </div>
+                
+                <div class="footer-links">
+                    <div class="footer-column">
+                        <h4>Menu</h4>
+                        <ul>
+                            <li><a href="home.html">Home</a></li>
+                            <li><a href="#">Dashboard</a></li>
+                            <li><a href="#">Help</a></li>
+                            <li><a href="#">Error Page</a></li>
+                        </ul>
+                    </div>
+                    
+                    <div class="footer-column">
+                        <h4>Our Features</h4>
+                        <ul>
+                            <li><a href="#" class="upload-data-link">Upload Energy Meter Data</a></li>
+                            <li><a href="#">Trigger Cost Calculations</a></li>
+                            <li><a href="#">View Cost Breakdown</a></li>
+                            <li><a href="#">User-Friendly Interface</a></li>
+                            <li><a href="#">Error Handling and Messages</a></li>
+                        </ul>
+                    </div>
+                    
+                    <div class="footer-column">
+                        <h4>Get In Touch</h4>
+                        <ul class="footer-contact">
+                            <li><i class="fas fa-phone"></i> (034) 588-8888</li>
+                            <li><i class="fas fa-envelope"></i> info@realtimeenergyanalytics.com</li>
+                            <li><i class="fas fa-map-marker-alt"></i> Melbourne, Australia</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="footer-bottom">
+                <p>© Real-Time Energy Cost Analytics System 2025</p>
+            </div>
+        </div>
+    </footer>
+
+    <!-- Registration Modal -->
+    <div id="registrationModal" class="modal">
+        <div class="modal-content">
+            <span class="close-modal">&times;</span>
+            <h2>Register to Upload Data</h2>
+            <p>Please create an account or sign in to continue to the data upload page.</p>
+            
+            <form id="registrationForm">
+                <div class="form-group">
+                    <label for="regEmail">Email</label>
+                    <input type="email" id="regEmail" name="regEmail" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="regPassword">Password</label>
+                    <input type="password" id="regPassword" name="regPassword" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="regConfirmPassword">Confirm Password</label>
+                    <input type="password" id="regConfirmPassword" name="regConfirmPassword" required>
+                </div>
+                
+                <div class="form-buttons">
+                    <button type="submit" class="btn btn-primary">Register</button>
+                    <p class="form-switch">Already have an account? <a href="#" id="switchToLogin">Sign In</a></p>
+                </div>
+            </form>
+            
+            <form id="loginForm" style="display: none;">
+                <div class="form-group">
+                    <label for="loginEmail">Email</label>
+                    <input type="email" id="loginEmail" name="loginEmail" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="loginPassword">Password</label>
+                    <input type="password" id="loginPassword" name="loginPassword" required>
+                </div>
+                
+                <div class="form-buttons">
+                    <button type="submit" class="btn btn-primary">Sign In</button>
+                    <p class="form-switch">Don't have an account? <a href="#" id="switchToRegister">Register</a></p>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

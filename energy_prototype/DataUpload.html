@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Upload Energy Data - Real-Time Energy Cost Analytics System</title>
+    <link rel="stylesheet" href="DataUpload.css">
+</head>
+
+<body>
+    <header class="header">
+        <div class="logo">
+            <img src="logo1.png" alt="Logo" />
+            <div class="logo-text">
+                <span class="logo-title">Real-Time Energy Cost</span>
+                <span class="logo-subtitle">Analytics System</span>
+            </div>
+        </div>
+        <nav class="nav">
+            <a href="home.html">Home</a>
+            <a href="#">Help</a>
+            <a href="#">Support</a>
+            <button class="btn btn-primary">Start Now</button>
+        </nav>
+    </header>
+
+    <main class="container">
+        <div class="steps">
+            <div class="step active">
+                <div class="step-number">1</div>
+                <div class="step-label">Upload Data</div>
+            </div>
+            <div class="step-connector"></div>
+            <div class="step">
+                <div class="step-number">2</div>
+                <div class="step-label">Process Data</div>
+            </div>
+            <div class="step-connector"></div>
+            <div class="step">
+                <div class="step-number">3</div>
+                <div class="step-label">View Analysis</div>
+            </div>
+        </div>
+
+        <h1 class="page-title">Upload Your Energy Data</h1>
+        <p class="page-description">
+            Upload your energy meter data files to get started. Our system will analyze your energy usage patterns and
+            provide cost insights instantly. For optimal results, please ensure your files contain meter readings with
+            timestamps.
+        </p>
+
+        <div class="card">
+            <label for="file-upload" class="upload-section" id="dropArea">
+                <div class="upload-icon">📤</div>
+                <div class="upload-text">Drag & Drop Your File Here</div>
+                <div class="upload-subtext">or <span class="browse-btn">browse</span> to select a file</div>
+                <input type="file" id="file-upload" class="file-input" accept=".csv, .xlsx, .xls" />
+            </label>
+
+            <div class="file-info" id="fileInfo">
+                <div class="file-name" id="fileName">filename.csv</div>
+                <div class="file-size" id="fileSize">Size: 25 MB</div>
+            </div>
+
+            <div class="error-message" id="errorMessage">
+                Invalid file format. Please upload a CSV or Excel file (.csv, .xlsx, .xls).
+            </div>
+
+            <div class="supported-formats">
+                <div class="format-title">Supported File Formats:</div>
+                <div class="format-list">
+                    <div class="format-item">CSV (.csv)</div>
+                    <div class="format-item">Excel (.xlsx)</div>
+                    <div class="format-item">Excel Legacy (.xls)</div>
+                </div>
+            </div>
+
+            <div class="button-group">
+                <button class="btn btn-outline" id="cancelBtn">Cancel</button>
+                <a href="ProcessData.html" button class="btn btn-primary" id="nextBtn" disabled>Next: Process
+                    Data</button></a>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        © Real-Time Energy Cost Analytics System 2025
+    </footer>
+    <script src="DataUpload.js"></script>
+
+</body>
+
+</html>

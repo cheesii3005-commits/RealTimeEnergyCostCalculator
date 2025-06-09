@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="analysis.css">
+    <title>Electricity Billing Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+    </head>
+<body>
+    <div class="dashboard-container">
+        <div class="header">
+            <h1>Energy Analytics Dashboard</h1>
+            <p>Monitor your energy consumption in real-time and optimize your usage patterns with detailed cost breakdowns and actionable insights.</p>
+        </div>
+
+        <div class="stats-overview">
+            <div class="stat-card">
+                <div class="stat-value">$2,847</div>
+                <div class="stat-label">Total Monthly Cost</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">1,245</div>
+                <div class="stat-label">kWh Consumed</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">$0.23</div>
+                <div class="stat-label">Avg Cost per kWh</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">+12%</div>
+                <div class="stat-label">vs Last Month</div>
+            </div>
+        </div>
+
+        <div class="filters-section">
+            <div class="filter-group">
+                <label class="filter-label">Time Period</label>
+                <select class="filter-select" id="timePeriod">
+                    <option value="monthly">Monthly</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="yearly">Yearly</option>
+                </select>
+            </div>
+            <div class="filter-group">
+                <label class="filter-label">Provider</label>
+                <select class="filter-select" id="provider">
+                    <option value="all">All Providers</option>
+                    <option value="shell">Shell</option>
+                    <option value="origin">Origin</option>
+                    <option value="agl">AGL</option>
+                </select>
+            </div>
+            <div class="filter-group">
+                <label class="filter-label">Charge Type</label>
+                <select class="filter-select" id="chargeType">
+                    <option value="all">All Charges</option>
+                    <option value="peak">Peak Only</option>
+                    <option value="offpeak">Off-Peak Only</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="charts-container">
+            <div class="chart-card">
+                <div class="chart-title">Cost Breakdown by Charge Type</div>
+                <div class="chart-wrapper">
+                    <canvas id="costBreakdownChart"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-title">Provider Cost Comparison</div>
+                <div class="chart-wrapper">
+                    <canvas id="providerComparisonChart"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-card full-width">
+                <div class="chart-title">Peak vs Off-Peak Consumption Over Time</div>
+                <div class="chart-wrapper">
+                    <canvas id="peakOffPeakChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="analysis.js"></script>
+</body>
+</html>
