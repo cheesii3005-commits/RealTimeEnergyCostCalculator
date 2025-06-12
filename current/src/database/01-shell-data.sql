@@ -9,6 +9,8 @@ DELETE FROM meter_readings;
 DELETE FROM tariff_applicability;
 DELETE FROM tariff_components;
 DELETE FROM tariff_categories;
+DELETE FROM tariff_plans;
+DELETE FROM providers;
 DELETE FROM customers;
 DELETE FROM market_op_fees;
 DELETE FROM meter_charges;
@@ -22,6 +24,36 @@ VALUES ('VIC', 1.06013);
 INSERT INTO customers (company_name, contact, address, region_id)
 VALUES 
 ('Test Energy', 'test@test.com', '123 Test St, Melbourne', 1);
+
+INSERT INTO providers (name, type) VALUES
+('Shell Energy', 'retailer'),
+('AusNet', 'network');
+
+INSERT INTO tariff_plans (name, provider_id, region_id) VALUES
+('Shell VIC Business', 1, 1),
+('AusNet VIC Network', 2, 1);
+
+INSERT INTO unit_definitions (unit, conversion_type, factor) VALUES
+('c', 'static', 0.01),
+('kWh', 'static', 1.0),
+('day', 'static', 1.0),
+('kVA', 'static', 1.0),
+('Mth', 'static', 1.0),
+('meter', 'static', 1.0),
+('year', 'static', 1.0),
+('$', 'static', 1.0);
+
+INSERT INTO formulas (charge_type, expression) VALUES
+('usage_peak', 'peak_usage * rate * loss_factor'),
+('usage_offpeak', 'off_peak_usage * rate * loss_factor'),
+('usage_total', 'total_usage * rate * loss_factor'),
+('fixed', 'rate'),
+('demand', 'max_kva * rate'),
+('environment', 'total_usage * rate * loss_factor'),
+('network_peak', 'peak_usage * rate * loss_factor'),
+('network_offpeak', 'off_peak_usage * rate * loss_factor'),
+('incentive_demand', 'incentive_kva * rate'),
+('energy', 'total_usage * rate * loss_factor');
 
 -- 2. Insert tariff categories
 INSERT INTO tariff_categories (name, description) VALUES
@@ -41,21 +73,38 @@ INSERT INTO tariff_categories (name, description) VALUES
 
 -- 3. Insert tariff components (map CSV rows)
 INSERT INTO tariff_components (
-    category_id, effective_from, rate_per_unit, unit_type, multiplier, notes, unit, region_id, loss_factor
+    name, category_id, effective_from, rate_per_unit, unit_type, charge_type, multiplier, notes, unit, region_id, loss_factor
 ) VALUES
-(1, '2025-01-01', 11.5511, 'energy', 1.0, NULL, 'c/kWh', 1, 1.06013),
-(2, '2025-01-01', 8.0880, 'energy', 1.0, NULL, 'c/kWh', 1, 1.06013),
-(3, '2025-01-01', 0.9663, 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
-(4, '2025-01-01', 1.3831, 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
-(5, '2025-01-01', 0.8451, 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
-(6, '2025-01-01', 4.0900, 'network', 1.0, NULL, 'c/kWh', 1, NULL),
-(7, '2025-01-01', 2.9000, 'network', 1.0, NULL, 'c/kWh', 1, NULL),
-(8, '2025-01-01', 11.6000, 'demand', 1.0, NULL, '$/kVA/Mth', 1, NULL),
-(9, '2025-01-01', 8.7700, 'demand', 1.0, NULL, '$/kVA/Mth', 1, NULL),
-(10, '2025-01-01', 2.1756, 'fixed', 1.0, NULL, 'c/day', 1, 1.0000),
-(11, '2025-01-01', 0.0215, 'usage', 1.0, NULL, 'c/kWh', 1, 1.0596),
-(12, '2025-01-01', 0.0394, 'usage', 1.0, NULL, 'c/kWh', 1, 1.0596),
-(13, '2025-01-01', 2400.0000, 'fixed', 1.0, NULL, '$/meter/year', 1, NULL);
+('VIC_Peak', 1, '2025-01-01', 11.5511, 'usage_peak', 'usage_peak', 1.0, NULL, 'c/kWh', 1, 1.06013),
+('VIC_Off_Peak', 2, '2025-01-01', 8.0880, 'usage_offpeak', 'usage_offpeak', 1.0, NULL, 'c/kWh', 1, 1.06013),
+('LRECs', 3, '2025-01-01', 0.9663, 'environment', 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('VEECs', 4, '2025-01-01', 1.3831, 'environment', 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('SRECs', 5, '2025-01-01', 0.8451, 'environment', 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('LLVT2_Peak_Energy', 6, '2025-01-01', 4.0900, 'network_peak', 'network_peak', 1.0, NULL, 'c/kWh', 1, NULL),
+('LLVT2_Off_Peak_Energy', 7, '2025-01-01', 2.9000, 'network_offpeak', 'network_offpeak', 1.0, NULL, 'c/kWh', 1, NULL),
+('LLVT2_Peak_Demand', 8, '2025-01-01', 11.6000, 'demand', 'demand', 1.0, NULL, '$/kVA/Mth', 1, NULL),
+('LLVT2_Summer_Incentive_Demand', 9, '2025-01-01', 8.7700, 'incentive_demand', 'incentive_demand', 1.0, NULL, '$/kVA/Mth', 1, NULL),
+('AEMO_Market_Fee_Daily', 10, '2025-01-01', 2.1756, 'fixed', 'fixed', 1.0, NULL, 'c/day', 1, 1.0000),
+('AEMO_Ancillary_Fee_UFE', 11, '2025-01-01', 0.0215, 'usage_total', 'usage_total', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('AEMO_Market_Fee', 12, '2025-01-01', 0.0394, 'usage_total', 'usage_total', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('Meter_Charge', 13, '2025-01-01', 2400.0000, 'fixed', 'fixed', 1.0, NULL, '$/meter/year', 1, NULL);
+
+INSERT INTO tariff_components (
+    name, category_id, effective_from, rate_per_unit, unit_type, charge_type, multiplier, notes, unit, region_id, loss_factor
+) VALUES
+('VIC_Peak', 1, '2023-01-01', 11.5511, 'usage_peak', 'usage_peak', 1.0, NULL, 'c/kWh', 1, 1.06013),
+('VIC_Off_Peak', 2, '2023-01-01', 8.0880, 'usage_offpeak', 'usage_offpeak', 1.0, NULL, 'c/kWh', 1, 1.06013),
+('LRECs', 3, '2023-01-01', 0.9663, 'environment', 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('VEECs', 4, '2023-01-01', 1.3831, 'environment', 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('SRECs', 5, '2023-01-01', 0.8451, 'environment', 'environment', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('LLVT2_Peak_Energy', 6, '2023-01-01', 4.0900, 'network_peak', 'network_peak', 1.0, NULL, 'c/kWh', 1, NULL),
+('LLVT2_Off_Peak_Energy', 7, '2023-01-01', 2.9000, 'network_offpeak', 'network_offpeak', 1.0, NULL, 'c/kWh', 1, NULL),
+('LLVT2_Peak_Demand', 8, '2023-01-01', 11.6000, 'demand', 'demand', 1.0, NULL, '$/kVA/Mth', 1, NULL),
+('LLVT2_Summer_Incentive_Demand', 9, '2023-01-01', 8.7700, 'incentive_demand', 'incentive_demand', 1.0, NULL, '$/kVA/Mth', 1, NULL),
+('AEMO_Market_Fee_Daily', 10, '2023-01-01', 2.1756, 'fixed', 'fixed', 1.0, NULL, 'c/day', 1, 1.0000),
+('AEMO_Ancillary_Fee_UFE', 11, '2023-01-01', 0.0215, 'usage_total', 'usage_total', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('AEMO_Market_Fee', 12, '2023-01-01', 0.0394, 'usage_total', 'usage_total', 1.0, NULL, 'c/kWh', 1, 1.0596),
+('Meter_Charge', 13, '2023-01-01', 2400.0000, 'fixed', 'fixed', 1.0, NULL, '$/meter/year', 1, NULL);
 
 -- 4. Optional: Insert dummy tariff applicability (can be extended)
 INSERT INTO tariff_applicability (category_id, zone, applicable_start, applicable_end, days_applicable) VALUES

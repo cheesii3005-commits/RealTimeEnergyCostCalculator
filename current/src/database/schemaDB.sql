@@ -2,7 +2,11 @@
 CREATE TABLE regions(
     region_id SERIAL PRIMARY KEY,
     region_name TEXT,
-    loss_factor DECIMAL(5,4)
+    loss_factor DECIMAL(5,4),
+    retail_peak_start INTEGER,
+    retail_peak_end INTEGER,
+    network_peak_hours TEXT,
+    summer_months TEXT
 );
 
 --tariff categories
@@ -39,6 +43,20 @@ CREATE TABLE meter_readings (
     customer_id INT REFERENCES customers(id) -- NEW
 );
 
+CREATE TABLE providers (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT
+);
+
+--tariff plans
+CREATE TABLE tariff_plans (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    provider_id INTEGER,
+    region_id INTEGER
+);
+
 --tariff components
 -- holds all unit rates and changes, linked to type and zone
 -- this will define how each category is calculated, unit rate, units, multipliers, date
@@ -47,15 +65,18 @@ CREATE TABLE meter_readings (
 --(this is used for emissions or adjustments)
 CREATE TABLE tariff_components(
     id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,                
     category_id INTEGER REFERENCES tariff_categories(id),
     effective_from DATE,
     rate_per_unit NUMERIC(10, 6),
     unit_type VARCHAR, 
+    charge_type VARCHAR,               
     multiplier NUMERIC DEFAULT 1.0,
     notes TEXT,
     unit TEXT,
     region_id INT REFERENCES regions(region_id),
-    loss_factor DECIMAL(5,4)
+    loss_factor DECIMAL(5,4),
+    tariff_plan_id INTEGER REFERENCES tariff_plans(id) 
 );
 
 --tariff applicability
@@ -120,4 +141,19 @@ CREATE TABLE invoice_breakdown(
     component_id INT REFERENCES tariff_components(id),
     units_used DECIMAL(10,4),
     cost DECIMAL(10,4)
+);
+
+-- added tables for unit definitions and formulas
+CREATE TABLE IF NOT EXISTS unit_definitions (
+    id              SERIAL PRIMARY KEY,
+    unit            VARCHAR(20) UNIQUE NOT NULL,
+    conversion_type VARCHAR(20) NOT NULL,   -- e.g. 'static' or 'dynamic'
+    factor          NUMERIC(12,6)   NOT NULL DEFAULT 1.0,
+    factor_function VARCHAR(50)     NULL     -- e.g. 'days_in_month'
+);
+
+CREATE TABLE IF NOT EXISTS formulas (
+    id          SERIAL PRIMARY KEY,
+    charge_type VARCHAR(20)  UNIQUE NOT NULL,
+    expression  TEXT          NOT NULL     -- e.g. "usage * rate * loss_factor"
 );

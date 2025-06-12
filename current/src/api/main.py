@@ -23,16 +23,16 @@ import db_models
 from db_models import (
     Region, Customer, MeterReading, TariffCategory, TariffComponent,
     TariffApplicability, CostCalculation, MarketOpFee,
-    MeterCharge, Invoice, InvoiceBreakdown
+    MeterCharge, Invoice, InvoiceBreakdown, UnitDefinition, Formula
 )
 from schemas import (
     # GET SCHEMAS
     RegionSchema, CustomerSchema, MeterReadingSchema, TariffCategorySchema,
     TariffApplicabilitySchema, CostCalculationSchema,
     MarketOpFeeSchema, MeterChargeSchema, InvoiceSchema, InvoiceBreakdownSchema, 
-    TariffComponentWithCategorySchema,
+    TariffComponentWithCategorySchema, UnitDefinitionSchema, FormulaSchema,
     # POST SCHEMAS
-    InvoiceCreate, InvoiceBreakdownCreate
+    InvoiceCreate, InvoiceBreakdownCreate, CustomerCreateSchema
 )
 
 # Import database
@@ -114,19 +114,35 @@ def get_region(region_id: int, db: Session = Depends(get_db)):
 def get_customers(db: Session = Depends(get_db)):
     return db.query(Customer).all()
 
+@app.post("/customers", response_model=CustomerSchema)
+def create_customer(customer: CustomerCreateSchema, db: Session = Depends(get_db)):
+    db_customer = db_models.Customer(
+        company_name=customer.company_name,
+        contact=customer.contact,
+        address=customer.address,
+        region_id=customer.region_id
+    )
+    db.add(db_customer)
+    db.commit()
+    db.refresh(db_customer)
+    return db_customer
+
 @app.get("/meter_readings", response_model=List[MeterReadingSchema])
 def get_meter_readings(
     customer_id: int = Query(..., description="Customer ID is required"),
-    # Optional (will fetch last 30 days if no start date is provided)
     start: Optional[date] = Query(None),
     end: Optional[date] = Query(None),
     db: Session = Depends(get_db)
 ):
     query = db.query(MeterReading).filter(MeterReading.customer_id == customer_id)
     if start:
-        query = query.filter(MeterReading.timestamp >= start)
+        # Start of day
+        start_dt = datetime.combine(start, datetime.min.time())
+        query = query.filter(MeterReading.timestamp >= start_dt)
     if end:
-        query = query.filter(MeterReading.timestamp <= end)
+        # End of day (23:59:59.999999)
+        end_dt = datetime.combine(end, datetime.max.time())
+        query = query.filter(MeterReading.timestamp <= end_dt)
     return query.all()
 
 
@@ -149,6 +165,7 @@ def get_tariff_components(region_id: int = Query(...), db: Session = Depends(get
             TariffComponent.unit,
             TariffComponent.region_id,
             TariffComponent.loss_factor,
+            TariffComponent.charge_type, 
         )
         .join(TariffCategory, TariffCategory.id == TariffComponent.category_id)
         .filter(TariffComponent.region_id == region_id)
@@ -188,6 +205,14 @@ def get_invoices(customer_id: int, db: Session = Depends(get_db)):
 def get_invoice_breakdowns(db: Session = Depends(get_db)):
     return db.query(InvoiceBreakdown).all()
 
+@app.get("/unit_definitions", response_model=List[UnitDefinitionSchema])
+def get_unit_definitions(db: Session = Depends(get_db)):
+    return db.query(UnitDefinition).all()
+
+@app.get("/formulas", response_model=List[FormulaSchema])
+def get_formulas(db: Session = Depends(get_db)):
+    return db.query(Formula).all()
+
 
 ### --- POST ENDPOINTS ---
 @app.post("/invoices")
@@ -222,4 +247,4 @@ def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):
     return {"message": "Invoice and breakdowns created", "invoice_id": new_invoice.id}
 # --- Run App ---
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000) 
+    uvicorn.run(app, host="0.0.0.0", port=8000)
