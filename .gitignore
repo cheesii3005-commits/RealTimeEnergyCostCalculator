@@ -57,3 +57,7 @@ Thumbs.db
 *.iml
 *.sublime-workspace
 *.sublime-project
+
+/v*.*
+/system_test_env
+/test
