@@ -109,4 +109,34 @@ Use these tokens for `category` or `applies_to`. Add to schema if extending them
 ## Schema Maintenance
 **When to change the schema**
 - New provider introduces a new primitive not covered before (e.g., `export_credit` needs `units: c/kWh_export`)
-- New requirement for `components` needs an extra property like `eligibility` contraints, 
+- New requirement for `components` needs an extra property like `eligibility` contraints, min_kva_
+- If recommended field needs to be changed into required
+**How to Change**
+1. Add non-breaking fields first: add new optional properties for components/time_bands, update schema version (bump meta `schema_version` inside file or use date-based name)
+2. Doc change in `docs/schema_change_log.md` with reason and migration instructions
+3. Update validators and tests: add unit test that rejects old invalid forms and accepts new structure
+4. Migration for stored tariffs: provide script to migrate existing tariff JSONs if necessary like adding default values. Keep backwards-compatible loader that handles older tariffs if immediate migration not admissible
+5. If requiring a field, like breaking the change, plan one sprint to
+   - add schema change but keep validator in permissive mode
+   - migrate existing tariffs
+   - flip validator to strict mode in next release (push)
+   - communicate change to the team
+Example scenario: add min_kva to components to enforce a minimum charge for demand components. Steps:
+- Add optional min_kva to schema and engine fetch logic (tolerant)
+- Update `translation_notes` & sample tariffs.
+- Add test asserting that if`min_kva` present engine applies max(max_kva, min_kva) in demand calculation
+- After validation & migration, mark `min_kva` required if you later decide it must exist for all demand tariffs.
+## Checklist before committing
+- [] `jsonschema.validate()` passes
+- [] `time_bands` cover all published band definitions (and seasons if present)
+- [] All `components` have *id*, *label*, *category*, *unit*, *rate_schedule*, *calculation*
+- [] *calculation* uses only allowed variables and functions
+- [] *translation_notes* created with assumptions (timezone, GST, proration)
+- [] Run harness vs. representative meter sample and compare key lines to expected numbers
+- [] `tariff_code` and `version` follow naming conventions and are unique
+## Do / Don't
+- Do include both `applies_to` and `calculation`
+- Do keep `calculation` simple (math only)
+- Do convert published units to normalised $/unit in engine, not in `calculation`
+- Don't use arbitrary code in `calculation`. No loops, no attribute access, no function calls except whitelisted
+- Don't hardcode dates inside `calculation`, use `season` and `time_bands`
