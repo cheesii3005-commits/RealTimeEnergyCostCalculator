@@ -1,0 +1,57 @@
+{
+  "provider": "Shell Energy",
+  "tariff_code": "SHELL-FLEXIBLE-TOU-2024",
+  "version": "2024-04-01",
+  "effective_from": "2024-04-01",
+  "time_zones": "Australia/Melbourne",
+  "time_bands": [
+    {"id":"summer_peak","label":"Summer Peak","days":["all"],"times":[{"from":"15:00","to":"21:00"}]},
+    {"id":"summer_shoulder","label":"Summer Shoulder","days":["all"],"times":[{"from":"07:00","to":"15:00"},{"from":"21:00","to":"22:00"}]},
+    {"id":"summer_offpeak","label":"Summer OffPeak","days":["all"],"times":[{"from":"00:00","to":"07:00"}]},
+    {"id":"non_summer_peak","label":"Non-Summer Peak","days":["all"],"times":[{"from":"15:00","to":"21:00"}]},
+    {"id":"non_summer_shoulder","label":"Non-Summer Shoulder","days":["all"],"times":[{"from":"07:00","to":"15:00"},{"from":"21:00","to":"22:00"}]},
+    {"id":"non_summer_offpeak","label":"Non-Summer OffPeak","days":["all"],"times":[{"from":"00:00","to":"07:00"}]}
+  ],
+  "meta":{"notes":"Flexible TOU: summer=Dec-Feb. Peak 3-9pm weekdays; shoulder and offpeak as specified."},
+  "components":[
+    {
+      "id":"TOU_Supply_Charge",
+      "label":"Supply Charge (Flexible)",
+      "category":"fixed",
+      "unit":"c/day",
+      "applies_to":["fixed"],
+      "rate_schedule":[{"value":95.70}],
+      "calculation":"rate * days"
+    },
+    {
+      "id":"Flexible_Summer_Peak",
+      "label":"Flexible - Summer Peak Energy",
+      "category":"retail_energy",
+      "unit":"c/kWh",
+      "applies_to":["usage_peak"],
+      "rate_schedule":[{"value":37.80}],
+      "season":{"from":"2024-12-01","to":"2025-02-28"},
+      "calculation":"peak_usage * rate"
+    },
+    {
+      "id":"Flexible_Summer_Shoulder",
+      "label":"Flexible - Summer Shoulder",
+      "category":"retail_energy",
+      "unit":"c/kWh",
+      "applies_to":["usage_shoulder"],
+      "rate_schedule":[{"value":27.90}],
+      "season":{"from":"2024-12-01","to":"2025-02-28"},
+      "calculation":"off_peak_usage * rate" 
+    },
+    {
+      "id":"Flexible_Summer_Offpeak",
+      "label":"Flexible - Summer Offpeak",
+      "category":"retail_energy",
+      "unit":"c/kWh",
+      "applies_to":["usage_offpeak"],
+      "rate_schedule":[{"value":15.28}],
+      "season":{"from":"2024-12-01","to":"2025-02-28"},
+      "calculation":"off_peak_usage * rate"
+    }
+  ]
+}

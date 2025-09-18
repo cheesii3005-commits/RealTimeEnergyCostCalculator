@@ -1,0 +1,149 @@
+# United Energy Pricing Proposal 2022-23 — translation notes
+Source: United Energy — Pricing Proposal (Table A1-A4)
+Plan: "Residential ToU"
+
+Row copy (from pdf table):
+| Plan name | Supply c/day | Peak c/kWh | Off-peak c/kWh | Demand $/kVA/Mth | Meter $/yr | AEMO c/kWh |
+
+Mapping:
+- Supply c/day -> components: SupplyCharge (unit c/day) -> calculation: rate*days
+- Peak c/kWh -> componentes: Retail_Peak_Energy (c/kWh) -> calculation: peak_usage * rate * loss_factor
+- etc.
+
+Assumptions:
+- Time-band: Peak 15:00-21:00 weekdays (AEDT) -> time_bands.cover
+- Loss factor: not published in A1 -> default loss_factor = 1.0 (record assumption)
+- Seasonal incentive only if table shows summer months -> season: Dec 1 - Mar 31
+1) Quick summary: what A1–A4 are, at a glance
+
+Table A.1 — Primary distribution schedule table for customer classes (DUoS-ish). Each row is a tariff/class (e.g. Residential ToU, Residential single rate, Large Business LV KVA TOU, etc.). Each column is a rate component or rate descriptor (units vary by column). Typical columns include:
+
+fixed / c/day (daily fixed charge)
+
+demand columns (c/kVA/day OR $/kVA/month) — can be rolling peak demand or time-limited demand
+
+energy columns (c/kWh) — maybe shown as anytime, peak, shoulder, off-peak
+
+summer incentive / summer demand (separate columns or seasonal columns)
+
+other vendor/distributor-specific columns (e.g., network-only vs combined)
+
+Table A.2 / A.3 — complementary tables (may show additional breakdown like TUoS, or other charges)
+
+Table A.4 — jurisdictional / scheme / pass-through amounts (JSA) often shown per class as c/day or c/kWh (e.g., PFIT).
+
+In short: Rows = tariff / customer class, Columns = components / rate types / units.
+
+(That’s why the PDF looks like a spreadsheet — each row describes a plan and columns give component values.)
+
+2) Are rows “plans”? Are columns “components”? — short answer
+
+Yes: in the A-tables each row corresponds to one tariff/class (a plan type).
+
+Yes: each column is a distinct component/measure (fixed supply charge, energy anytime, peak energy, demand charge, seasonal incentive, JSA, etc.).
+
+Important nuance: sometimes a single plan row contains many columns that logically belong to different sources (DUoS vs TUoS vs JSA). The row is a consolidated presentation for that class, but the columns are independent components you may model separately.
+
+3) Why my earlier JSON didn’t include every column (and that was intentional reasoning)
+
+I produced a simplified “abstract” Shell JSON that prioritized the components most commonly used in retailer-level billing: retailer energy + distribution energy + environmental fees + meter charge + AEMO fees + demand charges. I combined DUoS + TUoS + JSA into a single NUoS (or sometimes left JSA separate) for brevity and ease of testing.
+
+Reasoning for combining / simplifying:
+
+You said you wanted practical canonical files for tests — for a first pass combining network items into one component keeps formulas simpler and helps validate the calculation engine end-to-end.
+
+Many customers only care about a total network energy charge (NUoS) on an invoice. Splitting gives more granularity but requires more fields and careful unit conversions (demand in c/kVA/day vs $/kVA/Mth etc.).
+
+Not a mistake — a conscious trade-off. But if you want full fidelity (every column as its own component), your schema supports that: add one component per column with the right unit and calculation. I’ll show how below.
+
+4) How every relevant column type in A1–A4 maps to canonical JSON components
+
+Below I list the typical column types you’ll see and exactly how to encode each into the canonical tariff JSON.
+
+A. Fixed / per-day columns (c/day)
+
+PDF column: c/day or daily supply charge.
+
+JSON representation:
+
+unit: "c/day"
+
+calculation: "rate * days"
+
+applies_to: ["fixed"]
+
+rate_schedule: [{"value": X}] where X is the c/day published.
+
+convert_rate_value() should convert c→$ and multiply by days when unit contains day.
+
+B. Energy columns (c/kWh)
+
+PDF columns: c/kWh anytime, c/kWh peak, c/kWh shoulder, c/kWh off-peak.
+
+JSON representation:
+
+Create one component per energy column (e.g., DUoS_Peak, TUoS_Peak, JSA_energy if applicable).
+
+unit: "c/kWh"
+
+applies_to: map to time-band tokens usage_peak, usage_shoulder, usage_offpeak, usage_total (or usage_anytime) depending on column meaning.
+
+calculation: "peak_usage * rate * loss_factor" (or total_usage * rate for anytime)
+
+Time bands in time_bands must match the definition for peak/shoulder/offpeak in the PDF (e.g., Peak 07:00–19:00 Mon–Fri).
+
+C. Demand columns (c/kVA/day or $/kVA/Mth, c/kW/day, $/kW/Mth)
+
+PDF can present demand in per-day cents or per-month dollars; these are equivalent with conversions.
+
+If PDF gives c/kVA/day:
+
+Keep JSON unit as "c/kVA/day" or convert to "$ / kVA / Mth". If you leave c/kVA/day you must ensure convert_rate_value() multiplies by days (since it is per-day).
+
+applies_to: ["demand"]
+
+calculation: "max_kva * rate" (if max_kva already computed per billing period).
+
+For rolling-peak demand (e.g., 30-min rolling max), include rolling_window: {"months": 12, "interval_minutes": 30} or specify appropriately.
+
+If PDF gives $/kVA/Mth:
+
+Use unit: "$/kVA/Mth" and let convert_rate_value() prorate for the days in the billing period (days / days_in_month).
+
+D. Seasonal columns (summer incentive, non-summer etc.)
+
+PDF columns sometimes split summer vs non-summer (or include a summer-incentive demand).
+
+JSON modelling:
+
+Add season: {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"} to the component specification (or date_ranges on time_bands if it’s a time-band-level season).
+
+If the column only applies in summer months, use season so the evaluator can skip component outside those dates. Example: season: {"from": "2022-12-01", "to": "2023-02-28"}.
+
+E. Jurisdictional scheme amounts / PFIT (A.4)
+
+Usually given as c/day or small c/kWh. Model as unit: "c/day" and calculation: "rate * days". applies_to: ["fixed"].
+
+F. Metering and alt-control services (Appendix B)
+
+Metering charges often $/meter/year or $/meter/month. Model as unit: "$/meter/year" and calculation: "rate" (then proration occurs in convert function).
+
+5) Concrete review of the Residential ToU JSON I produced earlier
+
+What the PDF row contains (illustrative columns you saw):
+
+fixed (c/day)
+
+energy anytime / peak / off-peak (c/kWh)
+
+demand (if applicable for that class)
+
+JSA (c/day)
+
+My earlier simplified JSON:
+
+I created two components: UNE_NUoS_Peak and UNE_NUoS_OffPeak (+ UNE_JSA_PFIF + Meter_Charge).
+
+Why: I combined DUoS + TUoS + JSA energy columns into NUoS (network energy) to keep tests concise and because many retail invoices show network energy as a single line rather than 3 lines.
+
+Is that following correct structure? — It follows a valid structure but it is not full-fidelity compared to Table A.1–A.4. Table columns were more detailed; the JSON omitted splitting DUoS/TUoS. That was a deliberate simplification, not a mistake.

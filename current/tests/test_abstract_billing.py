@@ -12,11 +12,15 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from io import StringIO
 from pathlib import Path
+from typing import Tuple
 
 import pandas as pd
 import pytest
 import jsonschema
 from jsonschema.exceptions import ValidationError
+
+from datetime import date as date_class
+from datetime import date, datetime
 
 # Paths
 SCHEMA_PATH = Path("docs/tariff_schema.json")
@@ -47,6 +51,11 @@ ALLOWED_NODE_TYPES = {
     ast.LtE, ast.Gt, ast.GtE, ast.IfExp
 }
 
+def _period_overlaps(season_from: str, season_to: str, period_start: date_class, period_end: date_class) -> bool:
+    # season_from/season_to are YYYY-MM-DD strings; inclusive overlap check
+    s_from = date_class.fromisoformat(season_from)
+    s_to = date_class.fromisoformat(season_to)
+    return not (period_end < s_from or period_start > s_to)
 
 def safe_eval(expr: str, variables: dict):
     tree = ast.parse(expr, mode="eval")
@@ -76,73 +85,254 @@ def is_leap_year(y):
     return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
 
 
-def convert_rate_value(rate_value, unit_str, start_date, end_date):
-    numerator_and_rest = unit_str.split("/")
-    numerator = numerator_and_rest[0].strip()
+def convert_rate_value(rate_value, unit_str: str, start_date: date, end_date: date) -> float:
+    """
+    Convert published rate_value expressed in unit_str to a numeric $ per base unit appropriate
+    for plugging into a calculation expression. This function:
+     - understands 'c' (cents) => converted to dollars (0.01)
+     - understands '$' => leave as dollars
+     - handles denominators like kWh, kVA, Mth, year, day (Mth/year/day cause prorating)
+    Returns numeric rate for the billing period (i.e., if unit is $/kVA/Mth and period is 1 day,
+    it returns $ per kVA for that 1-day period).
+    """
+    if unit_str is None:
+        return float(rate_value)
+
+    parts = [p.strip() for p in unit_str.split("/") if p.strip()]
+    if len(parts) == 0:
+        return float(rate_value)
+
+    # numerator (first part)
+    numerator = parts[0].lower()
+    denom = [p.lower() for p in parts[1:]]
+
+    # Base value in dollars (could be per kWh, per kVA per month, etc.)
     if numerator == "c":
         base = float(rate_value) * 0.01
     elif numerator == "$":
         base = float(rate_value)
     else:
-        base = float(rate_value)
-    denom = numerator_and_rest[1:] if len(numerator_and_rest) > 1 else []
+        # If unknown numerator, assume numeric base
+        try:
+            base = float(rate_value)
+        except Exception:
+            base = float(rate_value)
+
+    # now apply prorations and multiplicative denominators:
+    # - if 'mth' or 'month' present => convert per-month to per-period (days/days_in_month)
+    # - if 'year' present => convert per-year to per-period (days/year_days)
+    # - if 'day' present => multiply by number of days (it was per-day already)
+    # Note: order matters: if unit is c/kWh we want just cents->dollars and no daily multiply
     days = (end_date - start_date).days + 1
-    if any(p.upper() == "MTH" for p in denom):
+    # handle month
+    if any(p in ("mth", "month", "mth.", "month.") for p in denom):
         dim = days_in_month(start_date)
+        # base is e.g. $ per month; to get $ for this billing-period: base * (days / dim)
         base = base * (days / dim)
-    if any(p.lower() == "year" for p in denom):
+    # handle year
+    if any("year" in p for p in denom):
         year_days = 366 if is_leap_year(start_date.year) else 365
         base = base * (days / year_days)
-    if any(p.lower() == "day" for p in denom):
+    # handle day
+    if any(p == "day" for p in denom):
+        # $ per day => multiply by number of days in period
         base = base * days
-    return base
+
+    return float(base)
 
 
 # === Resample helper
-def resample_to_30min(df: pd.DataFrame, tz_name: str = "Australia/Melbourne"):
+def resample_to_30min(df: pd.DataFrame, tz_name: str = "Australia/Melbourne") -> pd.DataFrame:
     df = df.copy()
     df["timestamp"] = pd.to_datetime(df["timestamp"])
-    # localize naive to tz
-    if df["timestamp"].dt.tz is None or df["timestamp"].dt.tz.dtype == "O":
-        tz = ZoneInfo(tz_name)
-        df["timestamp"] = df["timestamp"].dt.tz_localize(tz)
+    # Localize naive datetimes to the given tz (assume timestamps in local time in CSV)
+    if df["timestamp"].dt.tz is None:
+        df["timestamp"] = df["timestamp"].dt.tz_localize(ZoneInfo(tz_name))
+    else:
+        df["timestamp"] = df["timestamp"].dt.tz_convert(ZoneInfo(tz_name))
     df = df.set_index("timestamp").sort_index()
+
+    # Ensure kva column exists: compute from kw & kvar if needed
     if "kva" not in df.columns or df["kva"].isnull().all():
         if "kw" in df.columns and "kvar" in df.columns:
-            df["kva"] = (df["kw"] ** 2 + df["kvar"] ** 2) ** 0.5
+            df["kva"] = (df["kw"].astype(float) ** 2 + df["kvar"].astype(float) ** 2) ** 0.5
         else:
             df["kva"] = 0.0
+
+    # Resample: energy sums; kva max
     usage_30 = df["usage_kwh"].resample("30min", label="left", closed="left").sum(min_count=1).fillna(0)
     kva_30 = df["kva"].resample("30min", label="left", closed="left").max().fillna(0)
-    out = pd.concat([usage_30, kva_30], axis=1).reset_index().rename(columns={"timestamp": "period_start"})
+    out = pd.concat([usage_30, kva_30], axis=1).reset_index().rename(columns={"timestamp": "period_start", "kva": "kva", "usage_kwh": "usage_kwh"})
     return out
 
 
 # === Assign time band
-def assign_time_band(df_resampled: pd.DataFrame, tariff: dict):
+def assign_time_band(df_resampled: pd.DataFrame, tariff: dict) -> pd.DataFrame:
+    """
+    Assigns a time_band id to each 30-min bucket in df_resampled based on tariff['time_bands'].
+    Changes:
+      - 'to' is treated as exclusive (half-open interval) for non-wrap ranges: start <= t < end
+      - rows are assigned only if time_band is currently None (first-match wins).
+      - Ordering of bands in the tariff JSON controls precedence: put most specific bands first.
+    """
     tz = ZoneInfo(tariff.get("time_zones", "Australia/Melbourne"))
     df = df_resampled.copy()
+
+    # Ensure period_start is tz-aware
+    df["period_start"] = pd.to_datetime(df["period_start"])
+    if df["period_start"].dt.tz is None:
+        df["period_start"] = df["period_start"].dt.tz_localize(tz)
+    else:
+        df["period_start"] = df["period_start"].dt.tz_convert(tz)
+
     df["local_ts"] = df["period_start"].dt.tz_convert(tz)
     df["weekday"] = df["local_ts"].dt.day_name().str.slice(0, 3).str.lower()
     df["time"] = df["local_ts"].dt.time
     df["time_band"] = None
-    for band in tariff["time_bands"]:
-        days = band["days"]
-        for t in band["times"]:
+
+    # Iterate bands in the order specified in JSON. Put most-specific bands first in JSON.
+    for band in tariff.get("time_bands", []):
+        days = band.get("days", [])
+        times = band.get("times", [])
+
+        # Precompute mask_day: if 'all' present -> all days
+        if "all" in days:
+            mask_day = pd.Series(True, index=df.index)
+        else:
+            mask_day = df["weekday"].isin(days)
+
+        for t in times:
             start = datetime.strptime(t["from"], "%H:%M").time()
             end = datetime.strptime(t["to"], "%H:%M").time()
-            if start <= end:
-                mask_time = df["time"].between(start, end)
+
+            # Half-open intervals: start <= time < end (if start < end)
+            # For wrap-midnight (start > end) use: time >= start or time < end
+            if start < end:
+                mask_time = (df["time"] >= start) & (df["time"] < end)
             else:
-                mask_time = (df["time"] >= start) | (df["time"] <= end)
-            if "all" in days:
-                mask_day = pd.Series([True] * len(df), index=df.index)
-            else:
-                mask_day = df["weekday"].isin(days)
-            df.loc[mask_time & mask_day, "time_band"] = band["id"]
+                # wrap-midnight case (e.g., 22:00 -> 06:00)
+                mask_time = (df["time"] >= start) | (df["time"] < end)
+
+            # Only assign band where not already assigned (first match wins)
+            assign_mask = mask_day & mask_time & df["time_band"].isnull()
+            if assign_mask.any():
+                df.loc[assign_mask, "time_band"] = band["id"]
+
+    # fallback: anything still None -> 'offpeak' (or leave None if you prefer)
     df["time_band"] = df["time_band"].fillna("offpeak")
     return df
+def compute_applies_values(df_assigned: pd.DataFrame) -> dict:
+    """
+    Given assigned DataFrame with 'time_band', compute sums for:
+     - usage_total
+     - per-band usage (by band id)
+     - network-specific bands if present
+    Returns dict of variables that evaluation either directly uses or maps into other names.
+    """
+    out = {}
+    out["usage_total"] = float(df_assigned["usage_kwh"].sum())
+    # sums per band id
+    band_sums = df_assigned.groupby("time_band")["usage_kwh"].sum().to_dict()
+    for k, v in band_sums.items():
+        out[f"usage_{k}"] = float(v)
+    # convenience aliases for common names
+    out["peak_usage"] = float(band_sums.get("peak", 0.0))
+    # offpeak = total - peak, fallback if not defined
+    out["off_peak_usage"] = float(out["usage_total"] - out["peak_usage"])
+    # network-specific (if tariff defines network_peak/netowrk_offpeak) try to map
+    out["network_peak"] = float(band_sums.get("network_peak", out["peak_usage"]))
+    out["network_offpeak"] = float(band_sums.get("network_offpeak", out["off_peak_usage"]))
+    return out
 
+def evaluate_components(tariff: dict, df_assigned: pd.DataFrame, period_start: date, period_end: date) -> Tuple[dict, dict]:
+    """
+    Evaluate each component in tariff['components'] and return:
+      - evaluated: {component_id: cost}
+      - debug_items: detailed info for logging + debugging
+    This function:
+      - obeys seasonal constraints
+      - converts rates properly for the billing period
+      - maps applies_to tokens to computed usage variables
+    """
+    # compute usage variables from assigned df
+    usage_vars = compute_applies_values(df_assigned)
+    days = (period_end - period_start).days + 1
+
+    evaluated = {}
+    debug_items = {}
+
+    for comp in tariff.get("components", []):
+        cid = comp.get("id")
+        # Skip components outside effective period (if present)
+        # If component has 'season' (date-range), ensure overlap with billing period
+        season = comp.get("season")
+        if season:
+            # season.from/to are yyyy-mm-dd strings — convert to dates
+            s_from = datetime.fromisoformat(season["from"]).date()
+            s_to = datetime.fromisoformat(season["to"]).date()
+            # If billing period doesn't intersect season -> skip component
+            if period_end < s_from or period_start > s_to:
+                # record zero cost (explicit)
+                evaluated[cid] = 0.0
+                debug_items[cid] = {
+                    "skipped": True,
+                    "reason": f"outside_season {s_from} - {s_to}"
+                }
+                continue
+
+        # Build variables context
+        comp_applies = comp.get("applies_to", [])
+        # default mapping: if applies includes usage_peak -> use peak_usage, etc.
+        variables = {
+            "total_usage": usage_vars.get("usage_total", 0.0),
+            "peak_usage": usage_vars.get("peak_usage", 0.0),
+            "off_peak_usage": usage_vars.get("off_peak_usage", 0.0),
+            "max_kva": float(df_assigned["kva"].max()) if "kva" in df_assigned.columns else 0.0,
+            "incentive_kva": float(df_assigned["kva"].max()) if "kva" in df_assigned.columns else 0.0,
+            "days": int(days),
+        }
+
+        # If a component specifically applies to network_peak, override peak_usage
+        if "network_peak" in comp_applies:
+            variables["peak_usage"] = usage_vars.get("network_peak", variables["peak_usage"])
+        if "network_offpeak" in comp_applies:
+            variables["off_peak_usage"] = usage_vars.get("network_offpeak", variables["off_peak_usage"])
+
+        # Convert the unit rate to the numeric rate to use in calculation
+        unit = comp.get("unit", "")
+        rate_raw = comp.get("rate_schedule", [{}])[0].get("value", 0.0)
+        rate_converted = convert_rate_value(rate_raw, unit, period_start, period_end)
+        variables["rate"] = rate_converted
+
+        # loss factor
+        variables["loss_factor"] = float(comp.get("loss_factor", 1.0) or 1.0)
+
+        # Evaluate calculation (safe_eval from your test harness)
+        expr = comp.get("calculation", "0")
+        try:
+            cost_raw = safe_eval(expr, variables)
+            cost = round(float(cost_raw), 2)
+        except Exception as e:
+            # Bubble up with useful debug info (test should fail)
+            debug_items[cid] = {
+                "unit": unit,
+                "rate_raw": rate_raw,
+                "rate_converted": rate_converted,
+                "variables": variables,
+                "error": str(e)
+            }
+            raise
+
+        evaluated[cid] = cost
+        debug_items[cid] = {
+            "unit": unit,
+            "rate_raw": rate_raw,
+            "rate_converted": rate_converted,
+            "loss_factor": variables["loss_factor"],
+            "variables": variables,
+            "cost": cost
+        }
+    return evaluated, debug_items
 
 EXPECTED_COMPONENTS = {
     "VIC_Peak": 118.19,
@@ -238,45 +428,16 @@ def test_end_to_end_from_csv_matches_expected_components_and_log():
 
     evaluated = {}
     debug_items = {}
-    for comp in tariff["components"]:
-        cid = comp["id"]
-        unit = comp.get("unit", "")
-        rate_raw = comp.get("rate_schedule", [{}])[0].get("value", 0.0)
-        rate_converted = convert_rate_value(rate_raw, unit, period_start, period_end)
-        variables = {
-            "total_usage": total_usage,
-            "peak_usage": peak_usage,
-            "off_peak_usage": off_peak_usage,
-            "max_kva": max_kva,
-            "incentive_kva": max_kva,
-            "rate": rate_converted,
-            "loss_factor": float(comp.get("loss_factor", 1.0) or 1.0),
-            "days": int(days),
-            "period_start": str(period_start),
-            "period_end": str(period_end),
-        }
-        try:
-            cost_raw = safe_eval(comp["calculation"], variables)
-            cost = round(float(cost_raw), 2)
-        except Exception as e:
-            logger.exception(f"Evaluation error for comp {cid}")
-            pytest.fail(f"Failed to evaluate component {cid}: {e}")
-        evaluated[cid] = cost
+    # after assigned, compute period dates
+    period_start = assigned["period_start"].min().tz_convert(ZoneInfo(tariff["time_zones"])).date()
+    period_end   = assigned["period_start"].max().tz_convert(ZoneInfo(tariff["time_zones"])).date()
 
-        # debug item
-        debug_items[cid] = {
-            "unit": unit,
-            "rate_raw": rate_raw,
-            "rate_converted": rate_converted,
-            "loss_factor": variables["loss_factor"],
-            "variables": variables,
-            "cost": cost,
-            "expected": EXPECTED_COMPONENTS.get(cid),
-            "diff": None if EXPECTED_COMPONENTS.get(cid) is None else round(cost - EXPECTED_COMPONENTS[cid], 2),
-        }
-        logger.info(f"Component {cid}: unit={unit}, rate_raw={rate_raw}, rate_converted={rate_converted}, loss_factor={variables['loss_factor']}, cost={cost}, expected={EXPECTED_COMPONENTS.get(cid)}")
+    # === CHANGE: use the central evaluator (obeys season + applies_to) ===
+    evaluated, debug_items = evaluate_components(tariff, assigned, period_start, period_end)
 
-    _write_debug_json({"aggregates": {"total_usage": total_usage, "peak_usage": peak_usage, "off_peak_usage": off_peak_usage, "max_kva": max_kva, "days": days}, "components": debug_items}, "abstract_billing_debug.json")
+    # write debug JSON as before
+    _write_debug_json({"aggregates": {"total_usage": float(assigned["usage_kwh"].sum()), "peak_usage": float(assigned[assigned["time_band"]=="peak"]["usage_kwh"].sum()), "max_kva": float(assigned["kva"].max()), "days": (period_end - period_start).days + 1}, "components": debug_items}, "abstract_billing_debug.json")
+
 
     # Assertions (fail if mismatch)
     for cid, expected_val in EXPECTED_COMPONENTS.items():

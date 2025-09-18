@@ -1,0 +1,31 @@
+{
+  "provider": "United Energy",
+  "tariff_code": "LVS1R",
+  "version": "2022-07-01",
+  "effective_from": "2022-07-01",
+  "time_zones": "Australia/Melbourne",
+  "time_bands": [
+    { "id": "all", "label": "All times", "days": ["all"], "times": [{"from":"00:00","to":"23:59"}] }
+  ],
+  "components": [
+    {
+      "id": "UE_supply_lvs1r",
+      "label": "UE Supply Charge (LVS1R) - daily",
+      "category": "fixed",
+      "unit": "c/day",
+      "applies_to": ["fixed"],
+      "rate_schedule":[{"value": 23.29}],
+      "calculation":"rate * days"
+    },
+    {
+      "id": "UE_network_energy_alltimes_lvs1r",
+      "label": "UE Energy All times (LVS1R)",
+      "category": "network_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_total"],
+      "rate_schedule":[{"value": 8.30}],
+      "calculation":"total_usage * rate"
+    }
+  ],
+  "meta": {"source_table":"Table A.1"}
+}
