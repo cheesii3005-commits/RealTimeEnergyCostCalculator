@@ -1,45 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { Box, Button, Typography, Paper, Stack, TextField, Alert, CircularProgress, Card, CardContent, Divider } from '@mui/material';
+import Navbar from '../components/Navbar';
+import Footer from '../components/Footer';
 import { useNavigate } from 'react-router-dom';
 
 export default function ProcessData() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(1);
 
-  // Inputs
+  const [currentStep, setCurrentStep] = useState(0);
   const [provider, setProvider] = useState('');
   const [customProvider, setCustomProvider] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [userName, setUserName] = useState('');
 
-  // State for "Other" provider selection
   const [isOtherSelected, setIsOtherSelected] = useState(false);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState(null);
+  const [error, setError] = useState('');
 
-  // Format date for input fields
-  const formatDateForInput = (date) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-
-  // Initialize dates to one month ago and today
+  // Initialize dates
   useEffect(() => {
     const today = new Date();
     const oneMonthAgo = new Date();
     oneMonthAgo.setMonth(today.getMonth() - 1);
-    setStartDate(formatDateForInput(oneMonthAgo));
-    setEndDate(formatDateForInput(today));
+    setStartDate(oneMonthAgo.toISOString().split('T')[0]);
+    setEndDate(today.toISOString().split('T')[0]);
   }, []);
 
-  const goToStep = (n) => {
-    setStep(n);
-    setLoading(false);
-  };
-
   const handleCalculate = () => {
+    if (!provider || (provider === 'Other' && !customProvider) || !startDate || !endDate || !userName) {
+      setError('Please fill all required fields.');
+      return;
+    }
+    setError('');
     setLoading(true);
     setTimeout(() => {
       const sDate = new Date(startDate);
@@ -52,7 +46,11 @@ export default function ProcessData() {
       const totalExGST = charges * lossFactor;
       const total = totalExGST * 1.1;
 
+      // Generate a random customer ID
+      const customerId = Math.floor(Math.random() * 90000) + 10000;
+
       setResults({
+        customerId,
         usage,
         unitPrice,
         charges,
@@ -60,142 +58,321 @@ export default function ProcessData() {
         totalExGST,
         total,
         providerDisplay: provider === 'Other' ? customProvider : provider,
-        formattedPeriod: `${sDate.toLocaleDateString()} - ${eDate.toLocaleDateString()}`
+        formattedPeriod: `${sDate.toLocaleDateString()} - ${eDate.toLocaleDateString()}`,
+        // Calculate breakdown similar to the screenshot
+        peakUsage: Math.round(usage * 0.4), // 40% peak
+        offPeakUsage: Math.round(usage * 0.6), // 60% off-peak
+        peakRate: 0.35,
+        offPeakRate: 0.22,
+        moneySaved: Math.round(Math.random() * 50 + 10) // Random savings between $10-60
       });
-
-      goToStep(5);
+      setLoading(false);
+      setCurrentStep(5);
     }, 1500);
   };
 
-  return (
-    <div>
-      <header className="header">
-        <div className="logo">
-          <img src={logo} alt="Logo" />
-          <div className="logo-text">
-            <span className="logo-title">Real-Time Energy Cost</span>
-            <span className="logo-subtitle">Analytics System</span>
-          </div>
-        </div>
-        <nav className="nav">
-          <a href="/">Home</a>
-          <a href="#">Help</a>
-          <a href="#">Support</a>
-          <button className="btn btn-primary">Start Now</button>
-        </nav>
-      </header>
+  const providers = ['Origin Energy', 'AGL', 'Energy Australia', 'Other'];
 
-      <main className="container">
-        <div className="steps">
-          {['Upload Data', 'Process Data', 'View Analysis'].map((label, i) => (
-            <React.Fragment key={i}>
-              <div className={`step ${step === i + 1 ? 'active' : ''}`}>
-                <div className="step-number">{i + 1}</div>
-                <div className="step-label">{label}</div>
-              </div>
-              {i < 2 && <div className="step-connector" />}
-            </React.Fragment>
-          ))}
-        </div>
-
-        <h1 className="page-title">Instant Cost Calculations</h1>
-
-        <div className="card conversation-container">
-          {/* Step 1: Provider */}
-          {step === 1 && (
-            <div className="form-step active">
-              <div className="message-bubble">Who's your provider?</div>
-              <div className="provider-list">
-                {['Origin Energy', 'AGL', 'Energy Australia', 'Other'].map((p) => (
-                  <div key={p} className={`provider-option ${provider === p ? 'selected' : ''}`} onClick={() => {
+  const renderStepContent = () => {
+    switch (currentStep) {
+      case 0: // Provider selection
+        return (
+          <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
+            <Typography variant="h6" gutterBottom>
+              Who's your provider?
+            </Typography>
+            <Stack direction="row" spacing={2} justifyContent="center" sx={{ flexWrap: 'wrap', mb: 2 }}>
+              {providers.map((p) => (
+                <Button
+                  key={p}
+                  variant={provider === p ? 'contained' : 'outlined'}
+                  color="warning"
+                  onClick={() => {
                     setProvider(p);
                     setIsOtherSelected(p === 'Other');
-                  }}>
-                    <div className="provider-logo">{p === 'Other' ? '+' : '⚡'}</div>
-                    <div className="provider-name">{p}</div>
-                  </div>
-                ))}
-              </div>
-              {isOtherSelected && (
-                <input className="input-field" placeholder="Enter provider" value={customProvider} onChange={(e) => setCustomProvider(e.target.value)} />
-              )}
-              <div className="button-group">
-                <button className="btn btn-primary" onClick={() => goToStep(2)} disabled={!provider || (provider === 'Other' && customProvider.trim() === '')}>Next</button>
-              </div>
-            </div>
-          )}
+                  }}
+                  sx={{ m: 1 }}
+                >
+                  {p === 'Other' ? 'Other +' : p}
+                </Button>
+              ))}
+            </Stack>
+            {isOtherSelected && (
+              <TextField
+                label="Enter provider"
+                value={customProvider}
+                onChange={(e) => setCustomProvider(e.target.value)}
+                fullWidth
+                sx={{ mb: 2 }}
+              />
+            )}
+            <Stack direction="row" spacing={2} justifyContent="center">
+              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(0)}>
+                Back
+              </Button>
+              <Button
+                variant="contained"
+                color="warning"
+                onClick={() => setCurrentStep(1)}
+                disabled={!provider || (provider === 'Other' && !customProvider)}
+              >
+                Next
+              </Button>
+            </Stack>
+          </Paper>
+        );
 
-          {/* Step 2: Start Date */}
-          {step === 2 && (
-            <div className="form-step active">
-              <div className="message-bubble">From which date should we start?</div>
-              <input type="date" className="input-field" value={startDate} max={endDate} onChange={(e) => setStartDate(e.target.value)} />
-              <div className="button-group">
-                <button className="btn btn-outline" onClick={() => goToStep(1)}>Back</button>
-                <button className="btn btn-primary" onClick={() => goToStep(3)} disabled={!startDate}>Next</button>
-              </div>
-            </div>
-          )}
+      case 1: // Start Date
+        return (
+          <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
+            <Typography variant="h6" gutterBottom>
+              Select Start Date
+            </Typography>
+            <TextField
+              type="date"
+              label="Start Date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              fullWidth
+              sx={{ mb: 2 }}
+            />
+            <Stack direction="row" spacing={2} justifyContent="center">
+              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(0)}>
+                Back
+              </Button>
+              <Button variant="contained" color="warning" onClick={() => setCurrentStep(2)} disabled={!startDate}>
+                Next
+              </Button>
+            </Stack>
+          </Paper>
+        );
 
-          {/* Step 3: End Date */}
-          {step === 3 && (
-            <div className="form-step active">
-              <div className="message-bubble">What's the end date?</div>
-              <input type="date" className="input-field" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
-              <div className="button-group">
-                <button className="btn btn-outline" onClick={() => goToStep(2)}>Back</button>
-                <button className="btn btn-primary" onClick={() => goToStep(4)} disabled={!endDate}>Next</button>
-              </div>
-            </div>
-          )}
+      case 2: // End Date
+        return (
+          <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
+            <Typography variant="h6" gutterBottom>
+              Select End Date
+            </Typography>
+            <TextField
+              type="date"
+              label="End Date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              fullWidth
+              sx={{ mb: 2 }}
+            />
+            <Stack direction="row" spacing={2} justifyContent="center">
+              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(1)}>
+                Back
+              </Button>
+              <Button variant="contained" color="warning" onClick={() => setCurrentStep(3)} disabled={!endDate}>
+                Next
+              </Button>
+            </Stack>
+          </Paper>
+        );
 
-          {/* Step 4: Name */}
-          {step === 4 && (
-            <div className="form-step active">
-              <div className="message-bubble">What's your name?</div>
-              <input className="input-field" placeholder="Enter your name" value={userName} onChange={(e) => setUserName(e.target.value)} />
-              <div className="button-group">
-                <button className="btn btn-outline" onClick={() => goToStep(3)}>Back</button>
-                <button className="btn btn-primary" onClick={handleCalculate} disabled={!userName}>Calculate</button>
-              </div>
-            </div>
-          )}
+      case 3: // User Name
+        return (
+          <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
+            <Typography variant="h6" gutterBottom>
+              Enter Your Name
+            </Typography>
+            <TextField
+              label="Name"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              fullWidth
+              sx={{ mb: 2 }}
+            />
+            <Stack direction="row" spacing={2} justifyContent="center">
+              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(2)}>
+                Back
+              </Button>
+              <Button variant="contained" color="warning" onClick={handleCalculate} disabled={!userName}>
+                Calculate
+              </Button>
+            </Stack>
+          </Paper>
+        );
 
-          {/* Step 5: Loading */}
-          {loading && (
-            <div className="form-step active">
-              <div className="loading">
-                <div className="loading-spinner"></div>
-                <p>Crunching your numbers...</p>
-              </div>
-            </div>
-          )}
+      case 4: // Loading
+        return (
+          <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
+            <CircularProgress color="warning" />
+            <Typography sx={{ mt: 2 }}>Crunching your numbers...</Typography>
+          </Paper>
+        );
 
-          {/* Step 6: Results */}
-          {step === 5 && results && (
-            <div className="form-step active">
-              <div className="message-bubble">All done! Here's what we found for you, <strong>{userName}</strong> 👇</div>
-              <div className="result-card">
-                <div className="result-title">Energy Cost Summary</div>
-                <div className="result-item"><span>Provider:</span> {results.providerDisplay}</div>
-                <div className="result-item"><span>Period:</span> {results.formattedPeriod}</div>
-                <div className="result-item"><span>Total Usage:</span> {results.usage} kWh</div>
-                <div className="result-item"><span>Unit Price:</span> ${results.unitPrice.toFixed(2)}/kWh</div>
-                <div className="result-item"><span>Charges:</span> ${results.charges.toFixed(2)}</div>
-                <div className="result-item"><span>Loss Factor:</span> {results.lossFactor.toFixed(2)}</div>
-                <div className="result-item"><span>Total (Ex. GST):</span> ${results.totalExGST.toFixed(2)}</div>
-                <div className="result-item"><span>Total for {userName}:</span> ${results.total.toFixed(2)}</div>
-              </div>
-              <div className="button-group">
-                <button className="btn btn-outline" onClick={() => goToStep(1)}>Recalculate</button>
-               <button className="btn btn-primary" onClick={() => navigate('/analysis')}>Next: View Full Analysis</button>
-              </div>
-            </div>
-          )}
-        </div>
-      </main>
+      case 5: // Enhanced Results
+        return (
+          <Box sx={{ width: '100%', maxWidth: 500 }}>
+            {results && (
+              <Stack spacing={3}>
+                {/* Header Information */}
+                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
+                  <CardContent sx={{ pb: 2 }}>
+                    <Typography variant="body1" sx={{ fontWeight: 500, mb: 0.5 }}>
+                      Customer ID: {results.customerId}
+                    </Typography>
+                    <Typography variant="body1" sx={{ fontWeight: 500, mb: 0.5 }}>
+                      Billing Period: {results.formattedPeriod}
+                    </Typography>
+                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                      Total Units: {results.usage} kWh
+                    </Typography>
+                  </CardContent>
+                </Card>
 
-      <footer>© Real-Time Energy Cost Analytics System 2025</footer>
-    </div>
+                {/* Usage Breakdown */}
+                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
+                  <CardContent sx={{ pb: 2 }}>
+                    <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
+                      Usage Breakdown:
+                    </Typography>
+                    
+                    {/* Peak Hours */}
+                    <Box sx={{ 
+                      backgroundColor: '#FFF3E0', 
+                      p: 2.5, 
+                      borderRadius: 2, 
+                      mb: 2,
+                      border: '1px solid #FFE0B2'
+                    }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Box>
+                          <Typography variant="h6" sx={{ fontWeight: 600, color: '#E65100' }}>
+                            Peak Hours
+                          </Typography>
+                          <Typography variant="body2" sx={{ color: '#BF360C', mt: 0.5 }}>
+                            {results.peakUsage} kWh @ ${results.peakRate.toFixed(2)}/kWh
+                          </Typography>
+                        </Box>
+                        <Typography variant="h6" sx={{ fontWeight: 700, color: '#E65100' }}>
+                          ${(results.peakUsage * results.peakRate).toFixed(2)}
+                        </Typography>
+                      </Box>
+                    </Box>
+
+                    {/* Off-Peak */}
+                    <Box sx={{ 
+                      backgroundColor: '#FFF3E0', 
+                      p: 2.5, 
+                      borderRadius: 2,
+                      border: '1px solid #FFE0B2'
+                    }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Box>
+                          <Typography variant="h6" sx={{ fontWeight: 600, color: '#E65100' }}>
+                            Off-Peak
+                          </Typography>
+                          <Typography variant="body2" sx={{ color: '#BF360C', mt: 0.5 }}>
+                            {results.offPeakUsage} kWh @ ${results.offPeakRate.toFixed(2)}/kWh
+                          </Typography>
+                        </Box>
+                        <Typography variant="h6" sx={{ fontWeight: 700, color: '#E65100' }}>
+                          ${(results.offPeakUsage * results.offPeakRate).toFixed(2)}
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </CardContent>
+                </Card>
+
+                {/* Total Amount Due */}
+                <Card elevation={3} sx={{ 
+                  background: 'linear-gradient(135deg, #FF8F00 0%, #FF6F00 100%)',
+                  color: 'white'
+                }}>
+                  <CardContent sx={{ textAlign: 'center', py: 4 }}>
+                    <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>
+                      Total Amount Due
+                    </Typography>
+                    <Typography variant="h3" sx={{ fontWeight: 700, letterSpacing: '0.5px' }}>
+                      AUD {results.total.toFixed(2)}
+                    </Typography>
+                  </CardContent>
+                </Card>
+
+                {/* Money Saved */}
+                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
+                  <CardContent sx={{ textAlign: 'center', py: 3 }}>
+                    <Typography variant="h6" sx={{ fontWeight: 600, color: '#2E7D32', mb: 1 }}>
+                      Money Saved
+                    </Typography>
+                    <Typography variant="h4" sx={{ fontWeight: 700, color: '#388E3C' }}>
+                      ${results.moneySaved}.00
+                    </Typography>
+                  </CardContent>
+                </Card>
+
+                {/* Additional Details */}
+                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
+                  <CardContent>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+                      Calculation Details:
+                    </Typography>
+                    <Stack spacing={1}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Provider:</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{results.providerDisplay}</Typography>
+                      </Box>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Base Charges:</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>${results.charges.toFixed(2)}</Typography>
+                      </Box>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Loss Factor:</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{results.lossFactor.toFixed(2)}</Typography>
+                      </Box>
+                      <Divider sx={{ my: 1 }} />
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Total (Ex. GST):</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>${results.totalExGST.toFixed(2)}</Typography>
+                      </Box>
+                    </Stack>
+                  </CardContent>
+                </Card>
+
+                {/* Action Buttons */}
+                <Stack direction="row" spacing={2} justifyContent="center" sx={{ mt: 3 }}>
+                  <Button variant="outlined" color="warning" onClick={() => setCurrentStep(0)} size="large">
+                    Start Over
+                  </Button>
+                  <Button variant="contained" color="warning" onClick={() => navigate('/analysis')} size="large">
+                    Next: View Full Analysis
+                  </Button>
+                </Stack>
+              </Stack>
+            )}
+          </Box>
+        );
+
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <Box display="flex" flexDirection="column" minHeight="100vh">
+      <Navbar />
+      <Box
+        sx={{
+          backgroundColor: '#f4f4f4',
+          flexGrow: 1,
+          px: 2,
+          py: 10,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+        }}
+      >
+        <Typography variant="h4" align="center" gutterBottom>
+          Instant Energy Cost Calculations
+        </Typography>
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+        {renderStepContent()}
+      </Box>
+      <Footer />
+    </Box>
   );
 }
