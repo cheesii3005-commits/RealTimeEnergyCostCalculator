@@ -13,7 +13,7 @@ function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/DataUpload" element={<DataUpload />} />
-        <Route path="/ProcessData" element={<ProcessData />} />
+        <Route path="/process-data" element={<ProcessData />} />
         <Route path="/Analysis" element={<Analysis />} />
         <Route path="/TariffUpload" element={<TariffUpload />} />
         <Route path="/invoice" element={<Invoice/>} />
@@ -23,4 +23,3 @@ function App() {
 }
 
 export default App;
-
