@@ -149,9 +149,5 @@
       "rate_schedule": [{"value": 2400.0}],
       "calculation": "rate"
     }
-  ],
-  "rolling_window": {
-    "months": 12,
-    "interval_minutes": 30
-  }
+  ]
 }
