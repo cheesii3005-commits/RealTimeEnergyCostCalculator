@@ -74,7 +74,12 @@ def assign_band(ts: datetime, canonical: Dict[str, Any]) -> str:
             if start_time is None or end_time is None:
                 continue
             # Compare HH:MM strings lexicographically
-            if start_time <= time_str < end_time:
-                return band.get("id", "off_peak")
+            # Handle special case where end_time is "23:59" - include readings at 23:59
+            if end_time == "23:59":
+                if start_time <= time_str <= end_time:
+                    return band.get("id", "off_peak")
+            else:
+                if start_time <= time_str < end_time:
+                    return band.get("id", "off_peak")
     # Default band if none matched
     return "off_peak"

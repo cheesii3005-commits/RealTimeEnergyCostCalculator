@@ -30,10 +30,11 @@ Usage variables available for expressions:
 The engine persists a summary in calc_runs table via upsert_calc_run.
 """
 
-from datetime import datetime, date
+from datetime import datetime, date, timezone, timedelta
 import math
 import ast
 import calendar
+import logging
 from typing import Dict, Any, Optional, Callable
 
 from sqlalchemy import select, and_
@@ -41,6 +42,17 @@ from sqlalchemy.orm import Session
 
 from ..models import TariffVersion, MeterReading, CalcRun
 from .timeband import assign_band
+
+# Set up logging
+logging.basicConfig(
+    level=logging.DEBUG,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('calc_debug.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
 
 
 def _safe_eval(expr: str, variables: Dict[str, Any]) -> float:
@@ -236,12 +248,26 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     components = canonical.get("components", [])
     time_bands = canonical.get("time_bands", [])
 
+    # The database stores timestamps in Melbourne time (no timezone info)
+    # So we just need to remove the timezone info from the input timestamps
+    if start.tzinfo is not None:
+        start_utc = start.replace(tzinfo=None)
+        logger.info(f"Removed timezone from start: {start} -> {start_utc}")
+    else:
+        start_utc = start
+        
+    if end.tzinfo is not None:
+        end_utc = end.replace(tzinfo=None)
+        logger.info(f"Removed timezone from end: {end} -> {end_utc}")
+    else:
+        end_utc = end
+
     # Fetch meter readings for the period
     readings = db.execute(
         select(MeterReading).where(
             MeterReading.customer_id == customer_id,
-            MeterReading.timestamp >= start,
-            MeterReading.timestamp < end
+            MeterReading.timestamp >= start_utc,
+            MeterReading.timestamp < end_utc
         ).order_by(MeterReading.timestamp.asc())
     ).scalars().all()
 
@@ -254,8 +280,18 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     off_peak_usage: float = 0.0
     shoulder_usage: float = 0.0
     # Additional buckets for potential network usage (approximate using retail usage)
+    
+    # Debug: Track processed readings
+    processed_count = 0
+    
+    logger.info(f"Starting calculation for customer {customer_id}, tariff {tariff_version_id}")
+    logger.info(f"Period: {start} to {end}")
+    logger.info(f"Found {len(readings)} meter readings from database")
+    
     for r in readings:
         total_usage += float(r.kwh_used)
+        processed_count += 1
+        
         # Determine which time band this reading falls into
         band_id = assign_band(r.timestamp, canonical)
         b = (band_id or '').lower()
@@ -267,6 +303,10 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         else:
             # offpeak or any other band falls into off_peak_usage by default
             off_peak_usage += float(r.kwh_used)
+    
+    # Debug: Log processing summary
+    logger.info(f"Processed {processed_count} readings, total_usage: {total_usage:.4f} kWh")
+    logger.info(f"Peak: {peak_usage:.4f} kWh, Off-peak: {off_peak_usage:.4f} kWh, Shoulder: {shoulder_usage:.4f} kWh")
     # Approximate network usage as equal to retail usage (we have no separate network meter)
     network_peak_usage: float = peak_usage
     network_off_peak_usage: float = off_peak_usage
@@ -407,21 +447,26 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     }
 
 
-def upsert_calc_run(db: Session, customer_id: int, tariff_version_id: int, start: datetime, end: datetime, checksum: str, result: dict) -> int:
+def upsert_calc_run(db: Session, customer_id: int, tariff_version_id: int, start: datetime, end: datetime, checksum: str, result: dict, force: bool = False) -> int:
     """
     Upsert a CalcRun record: return existing row ID if the checksum and period
     match, otherwise create a new row.
     """
-    row = db.execute(
-        select(CalcRun).where(
-            CalcRun.customer_id == customer_id,
-            CalcRun.tariff_version_id == tariff_version_id
-        ).order_by(CalcRun.id.desc())
-    ).scalars().first()
-    if row and isinstance(row.result_summary_json, dict):
-        meta = row.result_summary_json.get('_meta', {})
-        if meta.get('checksum') == checksum and meta.get('start') == str(start) and meta.get('end') == str(end):
-            return row.id
+    # If force is True, always create a new calculation run
+    if force:
+        logger.info(f"Force=True: Creating new calculation run regardless of existing results")
+    else:
+        row = db.execute(
+            select(CalcRun).where(
+                CalcRun.customer_id == customer_id,
+                CalcRun.tariff_version_id == tariff_version_id
+            ).order_by(CalcRun.id.desc())
+        ).scalars().first()
+        if row and isinstance(row.result_summary_json, dict):
+            meta = row.result_summary_json.get('_meta', {})
+            if meta.get('checksum') == checksum and meta.get('start') == str(start) and meta.get('end') == str(end):
+                logger.info(f"Found existing calculation run with matching checksum: {row.id}")
+                return row.id
     newrow = CalcRun(
         customer_id=customer_id,
         tariff_version_id=tariff_version_id,
