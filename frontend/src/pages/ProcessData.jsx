@@ -59,7 +59,7 @@ export default function ProcessData() {
         total,
         providerDisplay: provider === 'Other' ? customProvider : provider,
         formattedPeriod: `${sDate.toLocaleDateString()} - ${eDate.toLocaleDateString()}`,
-        // Calculate breakdown similar to the screenshot
+        // Calculate breakdown
         peakUsage: Math.round(usage * 0.4), // 40% peak
         offPeakUsage: Math.round(usage * 0.6), // 60% off-peak
         peakRate: 0.35,
