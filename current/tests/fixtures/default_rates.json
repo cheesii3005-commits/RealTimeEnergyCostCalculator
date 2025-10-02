@@ -1,0 +1,7 @@
+{
+  "AEMO_Market_Fee_Daily": {"unit":"c/kWh","value":0.0394,"loss_factor":1.0596,"calculation":"total_usage * rate * loss_factor","label":"AEMO Market Fee Daily (default)"},
+  "AEMO_Ancillary_Fee_UFE": {"unit":"c/kWh","value":0.0215,"loss_factor":1.0596,"calculation":"total_usage * rate * loss_factor","label":"AEMO Ancillary Fee UFE (default)"},
+  "VEECs": {"unit":"c/kWh","value":1.3831,"loss_factor":1.0596,"calculation":"total_usage * rate * loss_factor","label":"VEECs (default)"},
+  "LRECs": {"unit":"c/kWh","value":0.9663,"loss_factor":1.0596,"calculation":"total_usage * rate * loss_factor","label":"LRECs (default)"},
+  "SRECs": {"unit":"c/kWh","value":0.8451,"loss_factor":1.0596,"calculation":"total_usage * rate * loss_factor","label":"SRECs (default)"}
+}

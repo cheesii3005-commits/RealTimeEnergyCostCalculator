@@ -1,0 +1,89 @@
+{
+  "provider": "Origin Energy",
+  "tariff_code": "ORIGIN-UNE-2024-08-01",
+  "version": "2024-08-01",
+  "effective_from": "2024-08-01",
+  "time_zones": "Australia/Melbourne",
+  "time_bands": [
+    {
+      "id": "anytime",
+      "label": "Anytime / single-rate",
+      "days": ["all"],
+      "times": [{"from": "00:00", "to": "23:59"}]
+    },
+    {
+      "id": "peak_3_9",
+      "label": "Peak 15:00-21:00 (all days)",
+      "days": ["all"],
+      "times": [{"from": "15:00", "to": "21:00"}]
+    },
+    {
+      "id": "offpeak_else",
+      "label": "Off-peak (all other times)",
+      "days": ["all"],
+      "times": [{"from": "00:00", "to": "15:00"}, {"from": "21:00", "to": "23:59"}]
+    }
+  ],
+  "meta": {
+    "source_document": "Origin Basic price sheet (Victoria) - Effective Aug 2024 (United Energy zone).",
+    "source_file": "Origin Tariff Document.pdf",
+    "notes": "This canonical file captures Origin's published retail price lines for the United Energy distribution zone (supply & energy rates). External items such as AEMO market fees and environmental charges are not in this price-sheet and must be added from other sources."
+  },
+  "components": [
+    {
+      "id": "UE_ORG_Supply_Anytime",
+      "label": "United Energy — Supply charge (anytime)",
+      "category": "fixed",
+      "unit": "c/day",
+      "applies_to": ["fixed"],
+      "rate_schedule": [{"value": 109.55}],
+      "calculation": "rate * days"
+    },
+    {
+      "id": "UE_ORG_Energy_Anytime",
+      "label": "United Energy — Energy (single-rate / anytime)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_total"],
+      "rate_schedule": [{"value": 28.84}],
+      "calculation": "total_usage * rate"
+    },
+    {
+      "id": "UE_ORG_PeakPlus_Dedicated_OffPeak",
+      "label": "United Energy — Off-peak (dedicated circuit)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_controlled"],
+      "rate_schedule": [{"value": 21.05}],
+      "calculation": "total_usage * rate",
+      "notes": "Dedicated-circuit controlled load — separate metering expected."
+    },
+    {
+      "id": "UE_ORG_TOU_Peak",
+      "label": "United Energy — TOU Peak (3pm-9pm all days)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 38.30}],
+      "calculation": "peak_usage * rate"
+    },
+    {
+      "id": "UE_ORG_TOU_OffPeak",
+      "label": "United Energy — TOU Off-peak (all other times)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 23.13}],
+      "calculation": "off_peak_usage * rate"
+    },
+    {
+      "id": "UE_ORG_PeakPlus_Supply",
+      "label": "United Energy — Supply charge (Peak / TOU / PeakPlus)",
+      "category": "fixed",
+      "unit": "c/day",
+      "applies_to": ["fixed"],
+      "rate_schedule": [{"value": 109.55}],
+      "calculation": "rate * days"
+    }
+  ]
+}

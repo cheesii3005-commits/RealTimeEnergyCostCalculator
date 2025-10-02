@@ -2,6 +2,7 @@
   "aggregates": {
     "total_usage": 1661.184,
     "peak_usage": 965.1199999999999,
+    "off_peak_usage": 696.064,
     "max_kva": 103.877,
     "days": 1
   },
@@ -182,8 +183,8 @@
     },
     "AEMO_Market_Fee_Daily": {
       "unit": "c/kWh",
-      "rate_raw": 2.1756,
-      "rate_converted": 0.021756,
+      "rate_raw": 0.0394,
+      "rate_converted": 0.000394,
       "loss_factor": 1.0596,
       "variables": {
         "total_usage": 1661.184,
@@ -192,10 +193,10 @@
         "max_kva": 103.877,
         "incentive_kva": 103.877,
         "days": 1,
-        "rate": 0.021756,
+        "rate": 0.000394,
         "loss_factor": 1.0596
       },
-      "cost": 38.29
+      "cost": 0.69
     },
     "Meter_Charge": {
       "unit": "$/meter/year",
