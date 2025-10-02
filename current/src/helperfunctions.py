@@ -1,22 +1,35 @@
 import pandas as pd
 from enum import Enum
-import math
-import calendar
+from typing import Optional, List, Dict, Tuple
+from pytz import AmbiguousTimeError
+from datetime import time
 
+######################################## Constants ########################################
 class Agg(str, Enum):
     MAX = "max"
     MEAN = "mean"
 
-############################## Resampling Stream (TZ Aware, DST-safe) ############################
-# Helper: Resamples meter data into canonical 30-minute buckets.
-# - Demand (kW/kVA) is resampled to a 1-minute grid with forward-fill capped at 5 minutes,
-#   then aggregated via a 30-minute rolling window. No backfill is applied.
-# - Timestamps are localized using ambiguous="infer" and nonexistent="shift_forward"
-#   so daylight-savings transitions are handled safely.
-# - Energy assumption: usage_kwh values are treated as per-interval (not cumulative) kWh readings
-#   and summed into 30-minute buckets.
+######################################## Helper Functions ########################################
 
-# Resample data into 30-minute intervals, handling timezone localisation and rolling window aggregation for power demand.
+def _ensure_tz_safe(df: pd.DataFrame, tz: str) -> pd.DataFrame:
+    """
+    Ensures the DataFrame index is timezone-aware using the specified `tz`.
+    Handles ambiguous and nonexistent times due to daylight saving transitions.
+    """
+    if not isinstance(df.index, pd.DatetimeIndex):
+        raise ValueError("DataFrame index must be a DatetimeIndex (or provide timestamp_column).")
+
+    if df.index.tz is None:
+        try:
+            df.index = df.index.tz_localize(tz, ambiguous="infer", nonexistent="shift_forward")
+        except AmbiguousTimeError:
+            df.index = df.index.tz_localize(tz, ambiguous=False, nonexistent="shift_forward")
+    elif str(df.index.tz) != tz:
+        df.index = df.index.tz_convert(tz)
+
+    return df
+
+######################################## Resampling to 30-minute intervals ########################################
 def resample_to_30min(
     df: pd.DataFrame,
     tz: str = "Australia/Melbourne",
@@ -25,93 +38,145 @@ def resample_to_30min(
     demand_agg: Agg = Agg.MAX,
     timestamp_column: str = "timestamp"
 ) -> pd.DataFrame:
+    """
+    Resamples raw meter data into standard 30-minute intervals.
 
-    # Ensure the input df is a copy to avoid modifying the original
+    - Energy (usage_kwh): summed over each 30-min period.
+    - Demand (KW): smoothed with a rolling 30-min mean, then aggregated using MAX or MEAN.
+    - Handles daylight saving transitions safely via timezone localisation.
+    """
     df = df.copy()
 
-    # Ensure the df has a datetime index
     if not isinstance(df.index, pd.DatetimeIndex):
         if timestamp_column not in df.columns:
             raise ValueError(f"Missing timestamp column: '{timestamp_column}'")
-        df[timestamp_column] = pd.to_datetime(df[timestamp_column], errors='coerce')
+        df[timestamp_column] = pd.to_datetime(df[timestamp_column], errors="coerce")
         df.set_index(timestamp_column, inplace=True)
 
-    # Localise or convert the index to the specified timezone
-    if df.index.tz is None:
-        df.index = df.index.tz_localize(tz, ambiguous="infer", nonexistent="shift_forward")
-    else:
-        df.index = df.index.tz_convert(tz)
+    df = _ensure_tz_safe(df, tz)
 
-    # Resample energy column to 30 minute intervals
+    parts = []
+
+    # Resample energy usage
     if usage_column in df.columns:
-        energy_resampled = df[[usage_column]].resample("30T").sum()
-    else:
-        energy_resampled = pd.DataFrame()
+        usage_30min = df[[usage_column]].resample("30min").sum()
+        parts.append(usage_30min)
 
-    # Resample power column to 30 minute intervals
+    # Resample demand (KW)
     if kw_column in df.columns:
-        
-        # Interpolate missing values in the power column
-        power_1min = df[[kw_column]].resample("1T").mean().ffill(limit=5)
+        # Resample to 1-min intervals using mean
+        kw_1min = df[[kw_column]].resample("1min").mean()
 
-        # Apply rolling window aggregation
+        # Reindex to ensure continuous 1-min intervals
+        start = kw_1min.index.min().floor("min")
+        end = kw_1min.index.max().ceil("30min")
+        minute_range = pd.date_range(start=start, end=end, freq="1min", tz=kw_1min.index.tz)
+        kw_1min = kw_1min.reindex(minute_range)
+
+        # Fill short gaps (up to 5 mins) and zero-fill the rest
+        kw_filled = kw_1min.ffill(limit=5).fillna(0.0)
+
+        # Smooth with rolling 30-min mean
+        kw_smoothed = kw_filled.rolling("30min", min_periods=1).mean()
+
+        # Aggregate into 30-min bins
         if demand_agg == Agg.MAX:
-            power_rolled = power_1min.rolling("30T", min_periods=1).max()
+            demand_30 = kw_smoothed.resample("30min").max()
         elif demand_agg == Agg.MEAN:
-            power_rolled = power_1min.rolling("30T", min_periods=1).mean()
+            demand_30 = kw_smoothed.resample("30min").mean()
         else:
             raise ValueError(f"Invalid value for demand_agg: '{demand_agg}'")
 
-        # Resample the rolled power data to 30-minute intervals
-        demand_resampled = power_rolled.resample("30T").max()
-    else:
-        demand_resampled = pd.DataFrame()
+        demand_30.columns = [kw_column]
+        parts.append(demand_30)
 
-    # Combine the resampled energy and demand data
-    combined = pd.concat([energy_resampled, demand_resampled], axis=1)
+    if not parts:
+        return pd.DataFrame(index=df.index)
 
-    # Drop rows where all values are NaN
-    combined.dropna(how="all", inplace=True)
+    result = parts[0]
+    for part in parts[1:]:
+        result = result.join(part, how="outer")
 
-    return combined
+    result.sort_index(inplace=True)
+    result.dropna(how="all", inplace=True)
+    return result
 
-############################ ## End of Resampling Stream ############################
-
-############################ Incentive KVA Calculation ############################
-# Helper: Computes incentive_kva for billing formulas.
-# - Based on the rolling mean of KVA demand over a configurable window (default 30 minutes).
-# - Minimal interpolation: 1-minute resample with forward-fill capped at 5 minutes.
-# - Returns either the maximum value of this rolling series ("max") or its overall average ("mean")
-#   across the billing period.
-
+######################################## Incentive KVA Calculation ########################################
 def get_incentive_kva(
     df: pd.DataFrame,
     window_minutes: int = 30,
     kva_column: str = "KVA",
     demand_agg: Agg = Agg.MAX
 ) -> float:
-    
+    """
+    Calculates incentive KVA demand for billing purposes.
+
+    - Smooths KVA data using a rolling mean over a configurable time window.
+    - Resamples to 1-minute, fills short gaps, zero-fills the rest.
+    - Aggregates into 30-minute bins, then returns MAX or MEAN of those bins.
+    """
+    if kva_column not in df.columns:
+        raise ValueError(f"Missing required column: {kva_column}")
     if not isinstance(df.index, pd.DatetimeIndex) or df.index.tz is None:
         raise ValueError("The data frame must have a tz-aware DatetimeIndex.")
 
-    # Grab the KVA column and ensure it's float
-    kva_series = df[kva_column].astype(float)
-    
-    # Resample to 1 min intervals with forward-fil capped at 5 minutes
-    kva_1min = kva_series.resample("1T").mean().ffill(limit=5)
+    kva_1min = df[[kva_column]].resample("1min").mean().ffill(limit=5).fillna(0.0)
 
-    # rolling average over the specified window
-    rolling_avg = kva_1min.rolling(
-        f"{window_minutes}T",
-        min_periods=1,
-        closed="right"
-    ).mean()
+    window_str = f"{window_minutes}min"
+    rolling_avg = kva_1min.rolling(window_str, min_periods=1).mean()
 
-    if demand_agg == Agg.MEAN:
-        return float(rolling_avg.mean())
-    elif demand_agg == Agg.MAX:
-        return float(rolling_avg.max())
-    else:
-        raise ValueError(f"Unsupported demand_agg: {demand_agg}")
+    resampled = rolling_avg.resample("30min")
+    agg_30 = resampled.max() if demand_agg == Agg.MAX else resampled.mean()
 
-############################ ## End of Incentive KVA Calculation ###########################
+    series = agg_30.iloc[:, 0]
+    return float(series.max()) if demand_agg == Agg.MAX else float(series.mean()) if not series.empty else 0.0
+
+######################################## Time Band Assignment ########################################
+
+import pandas as pd
+
+def assign_time_band(df: pd.DataFrame, tz: str = "Australia/Melbourne") -> pd.DataFrame:
+    """
+    Tags each row with a 'time_band' (Peak, Shoulder, Off-Peak) based on
+    local time rules for summer (Dec-Feb) + winter (Mar-Nov) and weekday/weekend.
+    """
+    if not isinstance(df.index, pd.DatetimeIndex):
+        raise ValueError("DatetimeIndex required.")
+
+    # Ensure timezone-aware index
+    index = (df.index.tz_localize(tz, ambiguous="infer", nonexistent="shift_forward")
+             if df.index.tz is None else df.index.tz_convert(tz))
+
+    result = df.copy()
+    result.index = index
+    result["time_band"] = "Off-Peak"
+
+    # Time features
+    is_weekday = index.dayofweek < 5
+    hour = index.hour
+
+    # Seasonal flags
+    is_summer = (index.month == 12) | (index.month <= 2)
+    is_winter = ~is_summer
+
+    # Seasonal time bands
+    summer_peak = is_summer & is_weekday & (hour >= 15) & (hour < 21)
+    summer_shoulder = is_summer & is_weekday & (
+        ((hour >= 7) & (hour < 15)) | ((hour >= 21) & (hour < 22))
+    )
+
+    winter_peak = is_winter & is_weekday & (
+        ((hour >= 7) & (hour < 10)) | ((hour >= 17) & (hour < 20))
+    )
+    winter_shoulder = is_winter & is_weekday & (
+        ((hour >= 10) & (hour < 17)) | ((hour >= 20) & (hour < 22))
+    )
+
+    # Apply time bands
+    result.loc[summer_peak, "time_band"] = "Peak"
+    result.loc[summer_shoulder, "time_band"] = "Shoulder"
+    result.loc[winter_peak, "time_band"] = "Peak"
+    result.loc[winter_shoulder, "time_band"] = "Shoulder"
+
+    return result
+
