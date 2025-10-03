@@ -1,44 +1,53 @@
 """
-Test + debug logging that resamples meter CSV, assigns time bands,
-evaluates tariff components and writes debugging outputs to tests/logs/.
+Integration-style test harness for canonical tariffs + meter CSVs.
+
+Features:
+ - robust CSV column detection (works with client's CSV)
+ - variant selection (expected.json variant field / env / folder hint)
+ - fallback injection for missing components (tests/fixtures/default_rates.json)
+ - require_present flag to force tariff to include asserted components
+ - assert_invoice_total optional
+ - timestamped per-run logs under tests/logs/{provider}/{ts}/
 """
 
+import os
 import json
 import math
 import ast
 import logging
+import copy
 from datetime import datetime, date as date_class
+from datetime import timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Tuple
-import time
 
 import pandas as pd
 import pytest
 import jsonschema
 from jsonschema.exceptions import ValidationError
 
-# Paths
+# --- paths & logging root
 SCHEMA_PATH = Path("docs/tariff_schema.json")
 FIXTURES_DIR = Path("tests/fixtures")
 LOGS_ROOT = Path("tests/logs")
 LOGS_ROOT.mkdir(parents=True, exist_ok=True)
 
-# Configure logger (root for this test file)
+# configure module logger (handlers will be attached per-run)
 logger = logging.getLogger("abstract_billing_debug")
 logger.setLevel(logging.DEBUG)
-# Keep handlers cleared for repeated test runs in same process
+# clear handlers to avoid duplicates during repeated test runs in same process
 if logger.hasHandlers():
     logger.handlers.clear()
 
 
-# === AST safe evaluator (simple AST whitelist)
+# === AST safe evaluator
 ALLOWED_NAMES = {"min": min, "max": max, "round": round, "math": __import__("math")}
 ALLOWED_NODE_TYPES = {
     ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Load, ast.Call,
     ast.Name, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod,
-    ast.USub, ast.UAdd, ast.Compare, ast.Eq, ast.NotEq, ast.Lt,
-    ast.LtE, ast.Gt, ast.GtE, ast.IfExp
+    ast.USub, ast.UAdd, ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
+    ast.IfExp
 }
 
 
@@ -71,6 +80,10 @@ def is_leap_year(y: int):
 
 
 def convert_rate_value(rate_value, unit_str: str, start_date: date_class, end_date: date_class) -> float:
+    """
+    Convert published rate_value expressed in unit_str to numeric $ for use in the calculation.
+    Handles c/$ and denominators like kWh, kVA, Mth, year, day (prorating).
+    """
     if unit_str is None:
         return float(rate_value)
 
@@ -122,9 +135,9 @@ def resample_to_30min(df: pd.DataFrame, tz_name: str = "Australia/Melbourne") ->
 
     usage_30 = df["usage_kwh"].resample("30min", label="left", closed="left").sum(min_count=1).fillna(0)
     kva_30 = df["kva"].resample("30min", label="left", closed="left").max().fillna(0)
-    out = pd.concat([usage_30, kva_30], axis=1).reset_index().rename(columns={"timestamp": "period_start", 0: "usage_kwh", "kva": "kva"})
-    # ensure column names stable
-    out = out.rename(columns={out.columns[1]: "usage_kwh", out.columns[2]: "kva"})
+    out = pd.concat([usage_30, kva_30], axis=1).reset_index().rename(columns={0: "usage_kwh", "kva": "kva"})
+    # ensure column names stable: period_start, usage_kwh, kva
+    out = out.rename(columns={out.columns[0]: "period_start", out.columns[1]: "usage_kwh", out.columns[2]: "kva"})
     return out
 
 
@@ -166,32 +179,48 @@ def assign_time_band(df_resampled: pd.DataFrame, tariff: dict) -> pd.DataFrame:
     df["time_band"] = df["time_band"].fillna("offpeak")
     return df
 
-def _load_fallback_map(tariff: dict, fixtures_dir: Path = Path("tests/fixtures")) -> dict:
-    # 1) from tariff meta
+
+# === compute applies values
+def compute_applies_values(df_assigned: pd.DataFrame) -> dict:
+    out = {}
+    out["usage_total"] = float(df_assigned["usage_kwh"].sum())
+    band_sums = df_assigned.groupby("time_band")["usage_kwh"].sum().to_dict()
+    for k, v in band_sums.items():
+        out[f"usage_{k}"] = float(v)
+    out["peak_usage"] = float(band_sums.get("peak", 0.0))
+    out["off_peak_usage"] = float(out["usage_total"] - out["peak_usage"])
+    out["network_peak"] = float(band_sums.get("network_peak", out["peak_usage"]))
+    out["network_offpeak"] = float(band_sums.get("network_offpeak", out["off_peak_usage"]))
+    return out
+
+
+# === fallback support
+def _load_fallback_map(tariff: dict, fixtures_dir: Path = FIXTURES_DIR) -> dict:
     meta = tariff.get("meta", {}) if isinstance(tariff, dict) else {}
     fallback = meta.get("fallback_rates")
     if isinstance(fallback, dict):
         return fallback
 
-    # 2) from central fixture defaults
     defaults_path = fixtures_dir / "default_rates.json"
     if defaults_path.exists():
         with open(defaults_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            try:
+                return json.load(f)
+            except Exception:
+                return {}
 
-    # 3) internal minimal defaults (last resort)
+    # internal minimal defaults
     return {
-        "AEMO_Market_Fee_Daily": {"unit":"c/kWh","value":0.0394,"loss_factor":1.0596,"calculation":"total_usage * rate * loss_factor","label":"AEMO Market Fee Daily (internal)"},
-        "AEMO_Ancillary_Fee_UFE": {"unit":"c/kWh","value":0.0215,"loss_factor":1.0596,"calculation":"total_usage * rate * loss_factor","label":"AEMO Ancillary Fee UFE (internal)"}
+        "AEMO_Market_Fee_Daily": {"unit": "c/kWh", "value": 0.0394, "loss_factor": 1.0596, "calculation": "total_usage * rate * loss_factor", "label": "AEMO Market Fee Daily (internal)"},
+        "AEMO_Ancillary_Fee_UFE": {"unit": "c/kWh", "value": 0.0215, "loss_factor": 1.0596, "calculation": "total_usage * rate * loss_factor", "label": "AEMO Ancillary Fee UFE (internal)"}
     }
 
-def augment_tariff_with_fallbacks(tariff: dict, required_component_ids: list, fixtures_dir: Path = Path("tests/fixtures"), logger=None) -> dict:
+
+def augment_tariff_with_fallbacks(tariff: dict, required_component_ids: list, fixtures_dir: Path = FIXTURES_DIR, logger=None) -> dict:
     """
-    Returns a new tariff dict where missing components from required_component_ids are injected
-    using tariff.meta.fallback_rates or tests/fixtures/default_rates.json etc.
-    Injected components will have component['meta']['injected_fallback']=True for auditing.
+    Inject missing components using fallback map. Injected components are marked with meta.injected_fallback=True.
     """
-    tariff = dict(tariff)  # shallow copy
+    tariff = copy.deepcopy(tariff)
     components = list(tariff.get("components", []))
     comp_index = {c.get("id"): c for c in components if isinstance(c, dict)}
     fallback_map = _load_fallback_map(tariff, fixtures_dir)
@@ -200,11 +229,9 @@ def augment_tariff_with_fallbacks(tariff: dict, required_component_ids: list, fi
         if cid in comp_index:
             continue
         if cid not in fallback_map:
-            # not available — nothing to inject
             if logger:
                 logger.warning(f"No fallback rate found for missing component {cid}")
             continue
-
         fb = fallback_map[cid]
         injected = {
             "id": cid,
@@ -225,19 +252,65 @@ def augment_tariff_with_fallbacks(tariff: dict, required_component_ids: list, fi
     return tariff
 
 
-def compute_applies_values(df_assigned: pd.DataFrame) -> dict:
-    out = {}
-    out["usage_total"] = float(df_assigned["usage_kwh"].sum())
-    band_sums = df_assigned.groupby("time_band")["usage_kwh"].sum().to_dict()
-    for k, v in band_sums.items():
-        out[f"usage_{k}"] = float(v)
-    out["peak_usage"] = float(band_sums.get("peak", 0.0))
-    out["off_peak_usage"] = float(out["usage_total"] - out["peak_usage"])
-    out["network_peak"] = float(band_sums.get("network_peak", out["peak_usage"]))
-    out["network_offpeak"] = float(band_sums.get("network_offpeak", out["off_peak_usage"]))
-    return out
+# === variant merge
+def merge_variant_into_tariff(tariff: dict, variant_name: str) -> dict:
+    """
+    Merge a named variant (tariff['meta']['variants'][variant_name]) into a copy of the tariff.
+    Variant may include:
+      - time_bands (replace or extend)
+      - overrides.components: list of component dicts with id and replacement fields
+    Behavior:
+      - If an override component id matches an existing component, update that component (shallow merge)
+      - Otherwise append new component
+    """
+    tariff = copy.deepcopy(tariff)
+    meta = tariff.get("meta", {})
+    variants = meta.get("variants", {})
+    variant = variants.get(variant_name)
+    if not variant:
+        raise KeyError(f"Variant {variant_name} not present in tariff.meta.variants")
+
+    # time bands override: if present, replace top-level time_bands (explicit variant definition)
+    if "time_bands" in variant:
+        tariff["time_bands"] = variant["time_bands"]
+
+    # apply component overrides (shallow merge by id)
+    overrides = variant.get("overrides", {}).get("components", [])
+    existing = {c["id"]: c for c in tariff.get("components", [])}
+    components = list(tariff.get("components", []))
+    for ov in overrides:
+        ov_id = ov.get("id")
+        if ov_id in existing:
+            # shallow update: update keys in existing[ov_id]
+            existing_comp = existing[ov_id]
+            for k, v in ov.items():
+                if k == "rate_schedule" and isinstance(v, list):
+                    existing_comp["rate_schedule"] = v
+                elif k == "applies_to":
+                    existing_comp["applies_to"] = v
+                elif k == "calculation":
+                    existing_comp["calculation"] = v
+                else:
+                    existing_comp[k] = v
+        else:
+            # new component appended
+            components.append(ov)
+    # rebuild components preserving merged changes
+    merged = []
+    seen = set()
+    for c in components:
+        cid = c.get("id")
+        if cid in existing and cid not in seen:
+            merged.append(existing[cid])
+            seen.add(cid)
+        elif cid not in seen:
+            merged.append(c)
+            seen.add(cid)
+    tariff["components"] = merged
+    return tariff
 
 
+# === evaluate components
 def evaluate_components(tariff: dict, df_assigned: pd.DataFrame, period_start: date_class, period_end: date_class) -> Tuple[dict, dict]:
     usage_vars = compute_applies_values(df_assigned)
     days = (period_end - period_start).days + 1
@@ -247,6 +320,7 @@ def evaluate_components(tariff: dict, df_assigned: pd.DataFrame, period_start: d
 
     for comp in tariff.get("components", []):
         cid = comp.get("id")
+        # season check
         season = comp.get("season")
         if season:
             s_from = datetime.fromisoformat(season["from"]).date()
@@ -305,10 +379,9 @@ def evaluate_components(tariff: dict, df_assigned: pd.DataFrame, period_start: d
     return evaluated, debug_items
 
 
-# ---------- Helper test fixtures ----------
-@pytest.fixture(params=["shell", "origin"])
+# ---------- helper fixtures & file IO ----------
+@pytest.fixture(params=["origin", "shell"])
 def fixture_paths(request, tmp_path):
-    """Return dict with tariff_path, meter_path, expected_path and logdir for provider."""
     provider = request.param
     fixture_dir = FIXTURES_DIR / provider
     assert fixture_dir.exists(), f"Fixture directory missing: {fixture_dir}"
@@ -319,17 +392,16 @@ def fixture_paths(request, tmp_path):
     assert meter_path.exists(), f"Meter CSV fixture missing: {meter_path}"
     assert expected_path.exists(), f"Expected JSON missing: {expected_path}"
 
-    # create a timestamped log dir so multiple runs don't overwrite
-    ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    # per-run logdir
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     logdir = LOGS_ROOT / provider / ts
     logdir.mkdir(parents=True, exist_ok=True)
 
-    # configure file handler per-run
+    # attach file handler for this run
     fh = logging.FileHandler(logdir / "abstract_billing_debug.log", mode="w", encoding="utf-8")
     fh.setLevel(logging.DEBUG)
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     fh.setFormatter(formatter)
-    # attach to module-level logger
     logger.addHandler(fh)
 
     return {
@@ -352,7 +424,7 @@ def _write_debug_json(obj, path: Path):
     logger.info(f"Wrote debug JSON: {path}")
 
 
-# ---------- Tests ----------
+# ---------- tests ----------
 def test_schema_and_tariff_files_exist_and_validate(fixture_paths):
     tariff_path = fixture_paths["tariff_path"]
     assert SCHEMA_PATH.exists(), f"Schema file not found: {SCHEMA_PATH}"
@@ -382,29 +454,127 @@ def test_end_to_end_from_csv_matches_expected_components_and_log(fixture_paths):
     expected_path = fixture_paths["expected_path"]
     logdir = fixture_paths["logdir"]
 
-    # load tariff + expected
     with open(tariff_path, "r", encoding="utf-8") as f:
         tariff = json.load(f)
     with open(expected_path, "r", encoding="utf-8") as f:
-        expected = json.load(f)
+        raw_expected = json.load(f)
 
-    # read meter CSV (use user's CSV column names)
-    assert meter_path.exists(), f"Meter CSV not found at {meter_path}"
-    df_raw = pd.read_csv(meter_path, parse_dates=["ReadingDateTime"])
-    df_raw = df_raw.rename(columns={"ReadingDateTime": "timestamp", "E (Usage kWh)": "usage_kwh", "KVA": "kva", "KW": "kw"})
-    df_raw["usage_kwh"] = pd.to_numeric(df_raw["usage_kwh"], errors="coerce")
-    if "kva" in df_raw.columns:
-        df_raw["kva"] = pd.to_numeric(df_raw["kva"], errors="coerce")
-    if "kw" in df_raw.columns:
-        df_raw["kw"] = pd.to_numeric(df_raw["kw"], errors="coerce")
+    # expected JSON format: either flat mapping or { "components": {...}, "variant": "...", "require_present": bool, "tolerance": n, "assert_invoice_total": n }
+    if "components" in raw_expected:
+        expected = raw_expected["components"]
+        expected_variant = raw_expected.get("variant")
+        expected_tol = raw_expected.get("tolerance", 0.5)
+        require_present = raw_expected.get("require_present", False)
+        assert_invoice_total = raw_expected.get("assert_invoice_total", None)
+    else:
+        expected = raw_expected
+        expected_variant = None
+        expected_tol = 0.5
+        require_present = False
+        assert_invoice_total = None
 
-    df_raw["date"] = df_raw["timestamp"].dt.date
+    # ---- robust CSV load & column mapping (single read)
+    df_raw = pd.read_csv(meter_path)
+    # detect datetime column
+    dt_col = None
+    for c in df_raw.columns:
+        low = c.lower()
+        if "readingdatetime" in low or "reading_date" in low or "readingdate" in low or "timestamp" == low or "datetime" == low:
+            dt_col = c
+            break
+        if "date" in low and "time" in low:
+            dt_col = c
+            break
+    if not dt_col:
+        # try parse first column values
+        for c in df_raw.columns:
+            try:
+                pd.to_datetime(df_raw[c].iloc[0])
+                dt_col = c
+                break
+            except Exception:
+                continue
+    assert dt_col is not None, "Could not detect a datetime column in meter CSV"
+    # detect usage column
+    usage_col = None
+    for c in df_raw.columns:
+        low = c.lower()
+        if "usage" in low and "kwh" in low:
+            usage_col = c
+            break
+        if "e (" in low or "e " in low and "kwh" in low:
+            usage_col = c
+            break
+        if "kwh" in low and ("usage" in low or "e" in low):
+            usage_col = c
+            break
+    if usage_col is None:
+        # fallback numeric heuristic
+        numeric_cols = [c for c in df_raw.columns if pd.api.types.is_numeric_dtype(df_raw[c])]
+        for c in numeric_cols:
+            if df_raw[c].abs().max() < 10000 and df_raw[c].abs().mean() < 1000:
+                usage_col = c
+                break
+    assert usage_col is not None, "Could not detect usage kWh column in meter CSV"
+
+    # rename to harness canonical names
+    df_raw = df_raw.rename(columns={dt_col: "timestamp", usage_col: "E (Usage kWh)"})
+    # parse timestamp
+    df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"])
+    # convert usage to numeric
+    df_raw["E (Usage kWh)"] = pd.to_numeric(df_raw["E (Usage kWh)"], errors="coerce")
+    # optional kva/kw columns standardization
+    if "KVA" in df_raw.columns:
+        df_raw["KVA"] = pd.to_numeric(df_raw["KVA"], errors="coerce")
+    if "KW" in df_raw.columns:
+        df_raw["KW"] = pd.to_numeric(df_raw["KW"], errors="coerce")
+
+    # per-fixture expected variant selection: explicit expected -> folder hint -> env override
+    variant_name = expected_variant or None
+    if not variant_name:
+        folder_hint = fixture_paths["provider"].lower()
+        if "tou" in folder_hint:
+            variant_name = "TwoPeriod_TOU"
+        elif "dedicated" in folder_hint or "ded" in folder_hint:
+            variant_name = "PeakPlus"
+    env_variant = os.environ.get("TEST_VARIANT")
+    if env_variant:
+        variant_name = env_variant
+
+    # If a variant is requested, apply merge
+    if variant_name:
+        try:
+            tariff_use = merge_variant_into_tariff(tariff, variant_name)
+            logger.info(f"Applied variant merge: {variant_name}")
+        except KeyError:
+            logger.warning(f"Variant {variant_name} not present; using base tariff")
+            tariff_use = tariff
+    else:
+        tariff_use = tariff
+
+    # If require_present is True, do NOT inject fallbacks - fail if missing
+    required_ids = list(expected.keys())
+    if require_present:
+        missing = [cid for cid in required_ids if cid not in {c.get("id") for c in tariff_use.get("components", [])}]
+        if missing:
+            raise AssertionError(f"Tariff missing required components (require_present=True): {missing}")
+
+        tariff_aug = tariff_use
+    else:
+        tariff_aug = augment_tariff_with_fallbacks(tariff_use, required_ids, fixtures_dir=FIXTURES_DIR, logger=logger)
+
+    # convert df to harness expected column names and slice target date (sample harness uses 2023-08-01)
+    df_raw["date"] = pd.to_datetime(df_raw["timestamp"]).dt.date
     target_date = pd.to_datetime("2023-08-01").date()
     df_day = df_raw[df_raw["date"] == target_date]
-    assert not df_day.empty, "No meter data for 2023-08-01 in CSV"
+    assert not df_day.empty, f"No meter data for {target_date} in CSV {meter_path}"
 
-    required_ids = list(expected.keys())
-    tariff_aug = augment_tariff_with_fallbacks(tariff, required_ids, fixtures_dir=FIXTURES_DIR, logger=logger)
+    # rename for resampling func
+    df_day = df_day.rename(columns={"E (Usage kWh)": "usage_kwh"})
+    if "KVA" in df_day.columns:
+        df_day = df_day.rename(columns={"KVA": "kva"})
+    if "KW" in df_day.columns:
+        df_day = df_day.rename(columns={"KW": "kw"})
 
     resampled = resample_to_30min(df_day, tz_name=tariff_aug.get("time_zones", "Australia/Melbourne"))
     logger.info("Resampled buckets:")
@@ -419,17 +589,17 @@ def test_end_to_end_from_csv_matches_expected_components_and_log(fixture_paths):
     total_usage = float(assigned["usage_kwh"].sum())
     peak_usage = float(assigned[assigned["time_band"] == "peak"]["usage_kwh"].sum())
     off_peak_usage = float(assigned[assigned["time_band"] != "peak"]["usage_kwh"].sum())
-    max_kva = float(assigned["kva"].max())
+    max_kva = float(assigned["kva"].max()) if "kva" in assigned.columns else 0.0
 
-    period_start = assigned["period_start"].min().tz_convert(ZoneInfo(tariff["time_zones"])).date()
-    period_end = assigned["period_start"].max().tz_convert(ZoneInfo(tariff["time_zones"])).date()
+    period_start = assigned["period_start"].min().tz_convert(ZoneInfo(tariff_aug.get("time_zones", "Australia/Melbourne"))).date()
+    period_end = assigned["period_start"].max().tz_convert(ZoneInfo(tariff_aug.get("time_zones", "Australia/Melbourne"))).date()
     days = (period_end - period_start).days + 1
 
     logger.info(f"Aggregates: total_usage={total_usage}, peak_usage={peak_usage}, off_peak_usage={off_peak_usage}, max_kva={max_kva}, days={days}")
 
     evaluated, debug_items = evaluate_components(tariff_aug, assigned, period_start, period_end)
 
-    # annotate debug_items for injected fallbacks
+    # annotate injected fallbacks
     for comp in tariff_aug.get("components", []):
         if comp.get("meta", {}).get("injected_fallback"):
             cid = comp["id"]
@@ -440,13 +610,16 @@ def test_end_to_end_from_csv_matches_expected_components_and_log(fixture_paths):
     # write debug JSON to run-specific logdir
     _write_debug_json({"aggregates": {"total_usage": total_usage, "peak_usage": peak_usage, "max_kva": max_kva, "days": days}, "components": debug_items}, logdir / "abstract_billing_debug.json")
 
-    # compare with expected (only components present in expected are asserted)
-    tol = 0.5
+    # assertions for expected components only
     for cid, expected_val in expected.items():
         assert cid in evaluated, f"Component {cid} missing from evaluated results (tariff may not include it)"
         got = evaluated[cid]
-        assert math.isclose(got, expected_val, abs_tol=tol), f"{cid} mismatch: got {got}, expected {expected_val}"
+        assert math.isclose(got, expected_val, abs_tol=expected_tol), f"{cid} mismatch: got {got}, expected {expected_val}"
 
-    # basic sanity: invoice total numeric
+    # optional invoice_total assertion
     invoice_total = round(sum(evaluated.values()), 2)
-    assert math.isclose(invoice_total, round(sum(evaluated.values()), 2), rel_tol=1e-9)
+    if assert_invoice_total is not None:
+        assert math.isclose(invoice_total, round(float(assert_invoice_total), 2), abs_tol=expected_tol), f"Invoice total mismatch: got {invoice_total}, expected {assert_invoice_total}"
+
+    # basic sanity
+    assert isinstance(invoice_total, float)

@@ -1,0 +1,10 @@
+{
+  "components": {
+    "ORIGIN_UNE_Supply_Charge": 1.1,
+    "ORIGIN_UNE_Peak_Anytime": 479.09
+  },
+  "variant": null,
+  "tolerance": 0.5,
+  "require_present": true,
+  "assert_invoice_total": null
+}
