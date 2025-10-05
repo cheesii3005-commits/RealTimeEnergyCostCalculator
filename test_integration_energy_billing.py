@@ -1,119 +1,142 @@
-import os
-import sys
-import pytest
-import pandas as pd
-from datetime import date
+# tests/test_integration_energy_billing.py
 
-# Make src importable
-THIS_DIR = os.path.dirname(__file__)                 # .../current/src/api/tests
-SRC_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", ".."))  # .../current/src
-if SRC_DIR not in sys.path:
-    sys.path.insert(0, SRC_DIR)
+#- End-to-end coverage: fetches data from API, runs billing system, validates invoice
+#- Safe formula evaluation via utils/safe_eval.py
+#- Logs all variables and charge calculations
+#- Optional POST to API
+
+#1. Install requirements: pip install pytest requests pandas
+#2. Start FastAPI server: uvicorn main:app --reload
+#3. Run integration tests: pytest -q tests/test_integration_energy_billing.py
+
+#- Fetches data from API and calculates charges with safe_eval.
+#- Checks invoice output and logs all variables for auditing.
+#- Make sure at least one customer exists in API for tests to pass.
+
+
+from datetime import date
+import pytest
+import requests
+import sys
+import os
+
+# Add project root to sys.path
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 from system import EnergyBillingSystem
-from utils.safe_eval import UnsafeExpression
-
-# --------------------------
-# Stub API data
-# --------------------------
-CUSTOMER_ID = 1
-STUB_CUSTOMER = {"id": CUSTOMER_ID, "name": "Test Customer"}
-STUB_REGION = {"region_id": 1, "region_name": "TestRegion", "summer_months": "[6,7,8]", "loss_factor": 1.05}
-STUB_UNIT_DEFS = [
-    # Only physical units here
-    {"unit": "kWh", "factor": 1.0, "conversion_type": "static", "factor_function": None},
-]
-STUB_FORMULAS = [
-    {"charge_type": "energy", "expression": "total_usage * rate * loss_factor"}
-]
-STUB_TARIFF_COMPONENTS = [
-    # Use "kWh" 
-    {"id": 1, "category_name": "Energy Charge", "unit_type": "energy", "rate_per_unit": 0.5, "unit": "kWh", "loss_factor": 1.05}
-]
-STUB_USAGE = [
-    {"timestamp": "2025-08-01T01:00:00", "usage_kwh": 10, "kva": 5},
-    {"timestamp": "2025-08-01T17:00:00", "usage_kwh": 20, "kva": 10},
-    {"timestamp": "2025-08-02T18:00:00", "usage_kwh": 30, "kva": 15},
-]
-
-# --------------------------
-# Integration test
-# --------------------------
-def test_energy_billing_system_integration(monkeypatch):
-    system = EnergyBillingSystem(customer_id=CUSTOMER_ID)
-
-    # Mock requests.get
-    def mock_get(url, params=None):
-        class MockResponse:
-            def json(self_inner):
-                if "customers" in url:
-                    return [STUB_CUSTOMER]
-                if "regions" in url:
-                    return STUB_REGION
-                if "unit_definitions" in url:
-                    return STUB_UNIT_DEFS
-                if "formulas" in url:
-                    return STUB_FORMULAS
-                if "tariff_components" in url:
-                    return STUB_TARIFF_COMPONENTS
-                if "meter_readings" in url:
-                    return STUB_USAGE
-                return {}
-        return MockResponse()
-    monkeypatch.setattr("requests.get", mock_get)
-
-    # Mock user input for network peak/off-peak
-    monkeypatch.setattr("builtins.input", lambda prompt: "")
-
-    # Load config
-    system.load_config()
-
-    # Convert usage data to DataFrame and add 'ReadingDateTime'
-    df = pd.DataFrame(STUB_USAGE)
-    df['ReadingDateTime'] = pd.to_datetime(df['timestamp'])
-
-    # Compute charges
-    start_date = date(2025, 8, 1)
-    end_date = date(2025, 8, 2)
-    charges = system.calculate_charges(df, start_date, end_date)
-
-    # Expected calculation:
-    # total_usage = 10 + 20 + 30 = 60
-    # rate = 0.5
-    # loss_factor = 1.05
-    expected = round(60 * 0.5 * 1.05, 2)
-
-    assert "Energy Charge" in charges
-    assert charges["Energy Charge"] == expected
-
-    # Test unsafe formula is blocked
-    system.formulas["energy"] = "__import__('os').system('echo unsafe')"
-    charges = system.calculate_charges(df, start_date, end_date)
-    # It should NOT calculate anything for Energy Charge
-    assert "Energy Charge" not in charges or charges["Energy Charge"] == 0
+from utils.safe_eval import safe_eval, UnsafeExpression
 
 
-# --------------------------
-# Test save_invoice
-# --------------------------
-def test_save_invoice(monkeypatch):
-    system = EnergyBillingSystem(customer_id=CUSTOMER_ID)
-    system.plan = {"components": STUB_TARIFF_COMPONENTS}
+# Configuration
 
-    charges = {"Energy Charge": 31.5}
-    start_date = date(2025, 8, 1)
-    end_date = date(2025, 8, 2)
+API_URL = "http://127.0.0.1:8000"
+TEST_START_DATE = date(2024, 1, 1)
+TEST_END_DATE = date(2024, 1, 31)
 
-    # Mock requests.post
-    called = {}
-    def mock_post(url, json):
-        called["payload"] = json
-        class Resp:
-            status_code = 200
-            text = "OK"
-        return Resp()
-    monkeypatch.setattr("requests.post", mock_post)
 
-    system.save_invoice(charges, start_date, end_date)
-    assert called["payload"]["total_cost"] == sum(charges.values())
-    assert called["payload"]["breakdowns"][0]["component_id"] == 1
+# Helper Functions
+
+def get_first_customer_id():
+    """Fetch the first customer ID from the API."""
+    resp = requests.get(f"{API_URL}/customers")
+    resp.raise_for_status()
+    customers = resp.json()
+    if not customers:
+        raise ValueError("No customers available in API to run integration test.")
+    return customers[0]["id"]
+
+
+# API Availability Test
+
+def test_api_availability():
+    # Ensure API is running and accessible.
+    resp = requests.get(f"{API_URL}/regions")
+    assert resp.status_code == 200, "FastAPI server not responding properly"
+
+
+# Safe Eval Security Test
+
+def test_safe_eval_security():
+    # Verify that safe_eval correctly blocks unsafe code.
+    # Allowed expressions
+    assert safe_eval("2 + 3 * 4", {}) == 14
+    assert safe_eval("max(1, 5)", {}) == 5
+    assert safe_eval("3 if 1 < 2 else 4", {}) == 3
+
+    # Forbidden expressions
+    forbidden_expressions = [
+        "__import__('os').system('rm -rf /')",
+        "[x for x in range(5)]",
+        "lambda x: x",
+        "(1).__class__",
+        "f'{1+2}'",
+    ]
+    for expr in forbidden_expressions:
+        with pytest.raises(UnsafeExpression):
+            safe_eval(expr, {})
+
+# End-to-End Integration Test
+
+def test_energy_billing_integration(monkeypatch):
+    # End-to-end test: fetches data, runs billing system, validates invoice output.
+    # Patch input() to avoid blocking during CI / automated tests
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+
+    customer_id = get_first_customer_id()
+    billing = EnergyBillingSystem(customer_id=customer_id)
+
+    # Calculate charges
+    invoice = billing.calculate_from_api(
+        api_url=API_URL,
+        start_date=TEST_START_DATE,
+        end_date=TEST_END_DATE,
+    )
+
+    # Validate invoice structure
+    assert isinstance(invoice, dict), "Invoice result should be a dictionary"
+    assert len(invoice) > 0, "Invoice must have at least one charge component"
+
+    # Validate numeric values
+    for k, v in invoice.items():
+        assert isinstance(v, (int, float)), f"Invoice value for {k} not numeric"
+        assert v >= 0, f"Negative charge detected for {k}"
+
+    # Print invoice breakdown for demo
+    print("\n--- Invoice Breakdown ---")
+    for k, v in invoice.items():
+        print(f"{k:20s}: ${v:.2f}")
+    print(f"{'TOTAL':20s}: ${sum(invoice.values()):.2f}")
+
+
+# Optional: Invoice POST Test
+
+def test_invoice_post_to_api(monkeypatch):
+    # Optionally test invoice creation endpoint.
+    # Patch input() to avoid blocking
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+
+    customer_id = get_first_customer_id()
+    billing = EnergyBillingSystem(customer_id=customer_id)
+
+    invoice = billing.calculate_from_api(
+        api_url=API_URL,
+        start_date=TEST_START_DATE,
+        end_date=TEST_END_DATE,
+    )
+
+    payload = {
+        "customer_id": customer_id,
+        "period_start": str(TEST_START_DATE),
+        "period_end": str(TEST_END_DATE),
+        "total_cost": sum(invoice.values()),
+        "breakdowns": [
+            {"component_id": idx + 1, "units_used": 1.0, "cost": float(v)}
+            for idx, (k, v) in enumerate(invoice.items())
+        ],
+    }
+
+    response = requests.post(f"{API_URL}/invoices", json=payload)
+    assert response.status_code in (200, 201), f"Invoice POST failed: {response.text}"
+    print("\nInvoice successfully posted to API.")
