@@ -180,9 +180,9 @@ VALUES (
     '2024-04-01'
 );
 
--- Insert meter readings
-INSERT INTO meter_reading (customer_id, timestamp, kwh_used)
-VALUES (1, now() - interval '1 hour', 1.25);
+-- Insert meter readings with KVA data
+INSERT INTO meter_reading (customer_id, timestamp, kwh_used, kva_demand)
+VALUES (1, now() - interval '1 hour', 1.25, 1.5);
 
 -- Insert calc run with demo summary
 INSERT INTO calc_runs (tariff_version_id, customer_id, status, result_summary_json)
