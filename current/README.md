@@ -38,7 +38,7 @@ Allowed functions in expressions: `min`, `max`, `round`, `math.*` (whitelisted).
     - `label`: human readables
     - `category`: one of `retail_energy`, `network_energy`, `demand`, `environment`, `fixed`, `ancillary` (use this controlled vocab for clarification)
     - `unit`: published string unit like `c/kWh`, `$/kVA/Mth`, `c/day`, engine parses & converts
-    - `applies_to`: arrau pf semantic tokens like `usage_peak`, `demand`, `usage_total` for filtering/reporting
+    - `applies_to`: array of semantic tokens like `usage_peak`, `demand`, `usage_total` for filtering/reporting
     - `rate_schedule`: array of `{from?, to?, value}` for single or tiered rates
     - `loss_factor`: optional multiplier
     - `season`: optional `{from, to}` dates (component applies only in season)

@@ -1,15 +1,15 @@
 {
   "provider": "Shell Energy",
   "tariff_code": "SHELL-TOU-LLV-ABSTRACT",
-  "version": "2024-04-01",
-  "effective_from": "2024-04-01",
+  "version": "2023-08-01",
+  "effective_from": "2023-08-01",
   "time_zones": "Australia/Melbourne",
   "time_bands": [
     {
       "id": "peak",
       "label": "Retail Peak (sample)",
       "days": ["mon","tue","wed","thu","fri"],
-      "times": [{"from": "07:00", "to": "19:00"}]
+      "times": [{"from": "07:00", "to": "20:00"}]
     },
     {
       "id": "offpeak",
@@ -136,7 +136,7 @@
       "category": "usage_total",
       "unit": "c/kWh",
       "applies_to": ["usage_total"],
-      "rate_schedule": [{"value": 2.1756}],
+      "rate_schedule": [{"value": 0.0394}],
       "loss_factor": 1.05960,
       "calculation": "total_usage * rate * loss_factor"
     },
@@ -149,5 +149,9 @@
       "rate_schedule": [{"value": 2400.0}],
       "calculation": "rate"
     }
-  ]
+  ],
+  "rolling_window": {
+    "months": 12,
+    "interval_minutes": 30
+  }
 }

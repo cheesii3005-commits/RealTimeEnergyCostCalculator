@@ -1,0 +1,64 @@
+{
+  "provider": "United Energy",
+  "tariff_code": "UNE-URTOU-NUOS-2022",
+  "version": "2022-07-01",
+  "effective_from": "2022-07-01",
+  "time_zones": "Australia/Melbourne",
+  "time_bands": [
+    {
+      "id": "peak",
+      "label": "Retail Peak",
+      "days": ["mon","tue","wed","thu","fri"],
+      "times": [{"from": "07:00", "to": "19:00"}]
+    },
+    {
+      "id": "offpeak",
+      "label": "Retail Off-peak",
+      "days": ["sat","sun","all"],
+      "times": [{"from": "19:00", "to": "23:59"}, {"from": "00:00", "to": "07:00"}]
+    }
+  ],
+  "meta": {
+    "source_document": "United Energy Pricing Proposal 2022/23 Appendix A (Network schedules) and A.4 (JSA).",
+    "notes": "NUoS here is expressed as combined network rates (DUoS+TUoS+JSA) where table provides NUoS; JSA is also provided separately in Appendix A.4."
+  },
+  "components": [
+    {
+      "id": "UNE_NUoS_Peak",
+      "label": "United Energy NUoS - Peak (combined DUoS+TUoS+JSA energy)",
+      "category": "network_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 16.22}],
+      "calculation": "peak_usage * rate"
+    },
+    {
+      "id": "UNE_NUoS_OffPeak",
+      "label": "United Energy NUoS - OffPeak (combined DUoS+TUoS+JSA energy)",
+      "category": "network_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 4.05}],
+      "calculation": "off_peak_usage * rate"
+    },
+    {
+      "id": "UNE_JSA_PFIF",
+      "label": "United Energy Jurisdictional Scheme Amount (PFIT) - Residential (per day)",
+      "category": "fixed",
+      "unit": "c/day",
+      "applies_to": ["fixed"],
+      "rate_schedule": [{"value": 5.79}],
+      "calculation": "rate * days"
+    },
+    {
+      "id": "Meter_Charge",
+      "label": "Meter Charge (United Energy - appendix B)",
+      "category": "fixed",
+      "unit": "$/meter/year",
+      "applies_to": ["fixed"],
+      "rate_schedule": [{"value": 0.0}],
+      "calculation": "rate",
+      "notes": "meter rates are published in Appendix B — fill value from Appendix B if needed"
+    }
+  ]
+}

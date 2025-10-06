@@ -1,0 +1,65 @@
+{
+  "provider": "United Energy",
+  "tariff_code": "UNE-LVKVATOU-2022",
+  "version": "2022-07-01",
+  "effective_from": "2022-07-01",
+  "time_zones": "Australia/Melbourne",
+  "time_bands": [
+    {
+      "id": "peak",
+      "label": "Network Peak (retailer-defined)",
+      "days": ["mon","tue","wed","thu","fri"],
+      "times": [{"from": "07:00", "to": "19:00"}]
+    },
+    {
+      "id": "offpeak",
+      "label": "Network Off-peak",
+      "days": ["sat","sun","all"],
+      "times": [{"from": "19:00", "to": "23:59"}, {"from": "00:00", "to": "07:00"}]
+    }
+  ],
+  "meta": {
+    "source_document": "United Energy Pricing Proposal 2022/23 (Appendix A - LV KVA TOU lines).",
+    "notes": "This plan includes demand-style charges expressed per kVA and energy rates per kWh (Appendix A lines)."
+  },
+  "components": [
+    {
+      "id": "UNE_Demand_Peak_kVA",
+      "label": "LV KVA TOU - Demand (charged per kVA for rolling-peak / month equivalence)",
+      "category": "demand",
+      "unit": "$/kVA/Mth",
+      "applies_to": ["demand"],
+      "rate_schedule": [{"value": 11.6}],
+      "rolling_window": {"months": 12, "interval_minutes": 30},
+      "calculation": "max_kva * rate"
+    },
+    {
+      "id": "UNE_NUoS_LV_KVA_Energy_Peak",
+      "label": "LV KVA TOU - energy (peak) (combined DUoS+TUoS components)",
+      "category": "network_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 3.17}],
+      "calculation": "peak_usage * rate"
+    },
+    {
+      "id": "UNE_NUoS_LV_KVA_Energy_OffPeak",
+      "label": "LV KVA TOU - energy (offpeak)",
+      "category": "network_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 1.52}],
+      "calculation": "off_peak_usage * rate"
+    },
+    {
+      "id": "UNE_JSA_PFIF",
+      "label": "United Energy JSA (class-level per-day PFIT) - LV KVA",
+      "category": "fixed",
+      "unit": "c/day",
+      "applies_to": ["fixed"],
+      "rate_schedule": [{"value": 0.0}],
+      "calculation": "rate * days",
+      "notes": "If table A.4 shows a JSA for the LV KVA class, fill in here (Appendix A.4)"
+    }
+  ]
+}
