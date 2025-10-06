@@ -64,6 +64,7 @@ except Exception:
     )
 
 # Pydantic schemas (if present)
+# ---- Schemas (if present) ----
 try:
     from schemas import (
         RegionSchema, CustomerSchema, MeterReadingSchema, TariffCategorySchema,
@@ -395,7 +396,7 @@ def get_customer_invoice_details(customer_id: int, db: Session = Depends(get_db)
 def get_unit_definitions(db: Session = Depends(get_db)):
     return db.query(UnitDefinition).all()
 
-@app.get("/formulas", response_model=List[FormulaSchema])
+@app.get("/formulas", response_model=None if FormulaSchema is None else List[FormulaSchema])
 def get_formulas(db: Session = Depends(get_db)):
     return db.query(Formula).all()
 
@@ -412,7 +413,7 @@ def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):  # ty
         total_cost=payload.total_cost
     )
     db.add(new_invoice)
-    db.flush()  # ensures new_invoice.id is available
+    db.flush()
 
     for b in payload.breakdowns:
         if not db.query(TariffComponent).filter_by(id=b.component_id).first():
