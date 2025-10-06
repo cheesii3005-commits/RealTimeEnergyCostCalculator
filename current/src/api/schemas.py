@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime, date, time
 
 # --- GET SCHEMAS ---
@@ -156,8 +156,6 @@ class InvoiceBreakdownSchema(BaseModel):
         from_attributes = True
 
 # --- POST SCHEMAS ---
-from typing import List
-
 class InvoiceBreakdownCreate(BaseModel):
     component_id: int
     units_used: float
@@ -169,3 +167,11 @@ class InvoiceCreate(BaseModel):
     period_end: date
     total_cost: float
     breakdowns: List[InvoiceBreakdownCreate]
+
+class CustomerInvoiceDetailSchema(BaseModel):
+    invoice: InvoiceSchema
+    breakdowns: List[InvoiceBreakdownSchema]
+    tariff_components: List[TariffComponentWithCategorySchema]
+
+    class Config:
+        from_attributes = True

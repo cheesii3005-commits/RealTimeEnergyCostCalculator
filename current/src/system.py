@@ -46,14 +46,14 @@ class EnergyBillingSystem:
         # Get region from DB
         self.region = requests.get(f"{BASE_URL}/regions/1").json()
 
-        if 'summer_months' in self.region and isinstance(self.region['summer_months'], str):
-            import ast
-            try:
-                self.region['summer_months'] = ast.literal_eval(self.region['summer_months'])
-            except Exception:
-                self.region['summer_months'] = [12, 1, 2]
-        elif 'summer_months' not in self.region:
-            self.region['summer_months'] = [12, 1, 2]  # Default to Dec, Jan, Feb
+        # YAML CONFIG - Placeholder, unsure how these should be fetched
+        with open("../docs/config.yaml", "r") as f:
+            config = yaml.safe_load(f)
+
+        # Merge YAML region data (like summer_months, loss_factor, etc.)
+        yaml_region_data = config.get("regions", {}).get(self.region['region_name'])
+        if yaml_region_data:
+            self.region.update(yaml_region_data)
 
         # --- REMOVE YAML loading for units/formulas ---
         # with open("../docs/config.yaml", "r") as f:
@@ -149,19 +149,30 @@ class EnergyBillingSystem:
         return df[df['ReadingDateTime'].dt.hour.isin(PEAK_HOURS)]['usage_kwh'].sum()
 
     def get_incentive_kva(df: pd.DataFrame, window_minutes=30) -> float:
-        # ensure timestamp index
+        """
+        Calculate rolling-average KVA demand over a specified time window.
+        Ensures df includes 'timestamp' and 'kva' columns.
+        """
+        # Ensure timestamp index
         if not isinstance(df.index, pd.DatetimeIndex):
             df = df.set_index('timestamp')
-        # compute rolling-average demand over window (assumes 'kva' is instantaneous or interval average)
+
+        # Compute rolling-average demand
         window = f'{window_minutes}T'
-        # resample to 1-minute (or your smallest interval) then rolling average:
-        demand = df['kva'] \
-            .resample('1T').interpolate() \
+        demand = (
+            df['kva']
+            .resample('1T').interpolate()
             .rolling(window=window, min_periods=1).mean()
+        )
         return demand.max()
 
-
     def calculate_charges(self, df: pd.DataFrame, start: date, end: date) -> Dict[str, float]:
+        # calculate total usage and max demand
+        print("== COMPONENTS IN PLAN ==")
+        for comp in self.plan['components']:
+            print(f"{comp['category_name']} ({comp['unit_type']}) - {comp['id']}")
+        print("== END COMPONENTS IN PLAN ==")
+
         df['usage_kwh'] = df['usage_kwh'].astype(float)
         total_usage = df['usage_kwh'].sum()
         max_kva = df['kva'].max() if 'kva' in df.columns else 0
@@ -177,9 +188,7 @@ class EnergyBillingSystem:
         retail_peak_usage = self._get_peak_usage(df)
         retail_offpeak_usage = total_usage - retail_peak_usage
 
-        # Prompt user for network peak/off-peak usage
         network_peak_usage, network_offpeak_usage = self.prompt_network_peak_usage(retail_peak_usage, retail_offpeak_usage)
-        # Debug: Log overall period stats
         logging.info(f"Calculation period: {start} to {end} ({days} days)")
         logging.info(f"Total usage_kwh: {total_usage}")
         logging.info(f"Max KVA: {max_kva}")
@@ -215,7 +224,7 @@ class EnergyBillingSystem:
                 variables['peak_usage'] = network_peak_usage
             if comp['unit_type'] in ['network_offpeak']:
                 variables['off_peak_usage'] = network_offpeak_usage
-                    # Log variables used in formula
+
             logging.info(f"Variables for formula: {variables}")
 
             if not formula:
@@ -228,24 +237,23 @@ class EnergyBillingSystem:
             except Exception as e:
                 logging.warning(f"Error in {comp['category_name']}: {e}")
 
-        logging.info(f"Final charges for {comp['category_name']}: {charges}")
+        logging.info(f"Final charges: {charges}")
         return charges
-    
+
     def calculate_from_api(self, api_url: str, start_date: date, end_date: date):
         global BASE_URL
         BASE_URL = api_url
         self.load_config()
         df = self.fetch_usage_data(start_date, end_date)
-        return self.calculate_charges(df, start_date, end_date)\
+        return self.calculate_charges(df, start_date, end_date)
         
     def save_invoice(self, charges: dict, start_date: date, end_date: date):
-        # Find component IDs for each charge
         name_to_id = {c['category_name']: c['id'] for c in self.plan['components']}
         breakdowns = []
         for name, cost in charges.items():
             breakdowns.append({
                 "component_id": name_to_id[name],
-                "units_used": 0,  # You can calculate actual units if needed
+                "units_used": 0,
                 "cost": cost
             })
         payload = {
@@ -260,6 +268,7 @@ class EnergyBillingSystem:
             print("Invoice saved to database.")
         else:
             print("Failed to save invoice:", resp.text)
+
 
 def main():
     parser = argparse.ArgumentParser()

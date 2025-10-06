@@ -8,6 +8,8 @@ build/
 .eggs/
 .cache/
 .pytest_cache/
+.venv
+venv/
 .env
 .venv
 venv/
@@ -23,12 +25,13 @@ instance/
 .vscode/launch.json
 .vscode/tasks.json
 
+
 # ---- NODE / JS / NPM ----
 node_modules/
+**/node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
 .pnpm-debug.log
 coverage/
 dist/
