@@ -12,7 +12,7 @@ from datetime import datetime
 
 # --- CONFIG ---
 DATABASE_URL = "postgresql+psycopg2://postgres:postgres@localhost:5432/energy_database"
-EXCEL_FILE = "../data/Sample Meter Data.xlsx"
+EXCEL_FILE = "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/current/data/Sample Meter Data.xlsx"
 
 # --- SETUP ---
 engine = create_engine(DATABASE_URL)

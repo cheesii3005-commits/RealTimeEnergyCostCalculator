@@ -5,17 +5,28 @@ from glob import glob
 import pandas as pd
 import yaml
 import logging
-from models import Session, engine, Base, Region, Provider, TariffPlan, TariffComponent, UnitDefinition, Formula
+import sys, os
+sys.path.insert(0, os.path.dirname(__file__))
+from api.db_models import (
+    Base, Region, Provider, TariffPlan, TariffComponent,
+    UnitDefinition, Formula
+)
+from api.database import engine, Session
 
 def reset_database():
-    """Drop all tables and recreate them."""
-    logging.info("Dropping all tables...")
-    Base.metadata.drop_all(engine)
-    logging.info("Recreating all tables...")
+    """Force drop all tables using CASCADE, then recreate them."""
+    from sqlalchemy import text
+    with engine.connect() as conn:
+        with conn.begin():  # Begin a transaction block
+            conn.execute(text("DROP SCHEMA public CASCADE;"))
+            conn.execute(text("CREATE SCHEMA public;"))
+
+    print("✔️ All tables dropped with CASCADE. Recreating...")
     Base.metadata.create_all(engine)
 
 def load_configs(session):
-    with open("../config/config.yaml") as f:
+    config_path = os.path.join(os.path.dirname(__file__), "../config/config.yaml")
+    with open(os.path.abspath(config_path)) as f:
         config = yaml.safe_load(f)
         
         # Load Regions
@@ -69,7 +80,7 @@ def load_configs(session):
                         unit=row['Unit'],
                         charge_type=row['ChargeType'],
                         loss_factor=loss_factor,
-                        plan=plan
+                        tariff_plan=plan
                     )
                     session.add(component)
                 else:

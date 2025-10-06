@@ -1,19 +1,30 @@
 from sqlalchemy import (
-    Column, Integer, String, Float, Date, DateTime, Time,
+    Column, Integer, String, Float, Date, DateTime, 
     ForeignKey, DECIMAL, Text, Numeric
 )
-from sqlalchemy.orm import declarative_base, relationship
-from datetime import datetime
+from sqlalchemy.orm import declarative_base, relationship, synonym
+from datetime import datetime, time
 
 Base = declarative_base()
 
 class Region(Base):
     __tablename__ = 'regions'
     region_id = Column(Integer, primary_key=True)
-    region_name = Column(Text)
+    region_name = Column(Text, nullable=False)
+    # alias for loader `.filter_by(name=...)`
+    name = synonym('region_name')
+
     loss_factor = Column(DECIMAL(5,4))
+    # store peak hours as integer hours
+    retail_peak_start = Column(Integer)
+    retail_peak_end   = Column(Integer)
+    network_peak_hours = Column(Text)  # JSON string or comma-separated
+    summer_months      = Column(Text)
+
     customers = relationship("Customer", back_populates="region")
     tariff_components = relationship("TariffComponent", back_populates="region")
+    providers = relationship("Provider", back_populates="region")
+    tariff_plans = relationship("TariffPlan", back_populates="region")
 
 class Customer(Base):
     __tablename__ = 'customers'
@@ -50,18 +61,23 @@ class TariffCategory(Base):
 class TariffComponent(Base):
     __tablename__ = 'tariff_components'
     id = Column(Integer, primary_key=True)
+    name = Column(Text, nullable=False)
     category_id = Column(Integer, ForeignKey('tariff_categories.id'))
     effective_from = Column(Date)
     rate_per_unit = Column(Numeric(10,6))
+    rate = synonym('rate_per_unit')
     unit_type = Column(String)
+    charge_type = Column(String)
     multiplier = Column(Numeric, default=1.0)
     notes = Column(Text)
     unit = Column(Text)
     region_id = Column(Integer, ForeignKey('regions.region_id'))
     loss_factor = Column(DECIMAL(5,4))
+    tariff_plan_id = Column(Integer, ForeignKey('tariff_plans.id'), nullable=False)
 
     category = relationship("TariffCategory", back_populates="components")
     region = relationship("Region", back_populates="tariff_components")
+    tariff_plan = relationship("TariffPlan", back_populates="components")
     cost_calculations = relationship("CostCalculation", back_populates="tariff_component")
     invoice_breakdowns = relationship("InvoiceBreakdown", back_populates="component")
 
@@ -70,11 +86,46 @@ class TariffApplicability(Base):
     id = Column(Integer, primary_key=True)
     category_id = Column(Integer, ForeignKey('tariff_categories.id'))
     zone = Column(String)
-    applicable_start = Column(Time)
-    applicable_end = Column(Time)
+    applicable_start = Column(String)
+    applicable_end = Column(String)
     days_applicable = Column(Text)
 
     category = relationship("TariffCategory", back_populates="applicability")
+
+class UnitDefinition(Base):
+    __tablename__ = 'unit_definitions'
+    id = Column(Integer, primary_key=True)
+    unit = Column(String(20), unique=True, nullable=False)
+    conversion_type = Column(String(20), nullable=False)
+    factor = Column(Numeric(12,6), nullable=False, default=1.0)
+    factor_function = Column(String(50))
+
+class Formula(Base):
+    __tablename__ = 'formulas'
+    id = Column(Integer, primary_key=True)
+    charge_type = Column(String(20), unique=True, nullable=False)
+    expression = Column(Text, nullable=False)
+
+class Provider(Base):
+    __tablename__ = 'providers'
+    id = Column(Integer, primary_key=True)
+    name = Column(String, unique=True, nullable=False)
+    type = Column(String, nullable=False)
+    region_id = Column(Integer, ForeignKey('regions.region_id'))
+    region = relationship("Region", back_populates="providers")
+    tariff_plans = relationship("TariffPlan", back_populates="provider")
+
+class TariffPlan(Base):
+    __tablename__ = 'tariff_plans'
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False)
+
+    provider_id = Column(Integer, ForeignKey('providers.id'))
+    region_id   = Column(Integer, ForeignKey('regions.region_id'))
+
+    provider = relationship("Provider", back_populates="tariff_plans")
+    region   = relationship("Region", back_populates="tariff_plans")
+    components = relationship("TariffComponent", back_populates="tariff_plan")
 
 class CostCalculation(Base):
     __tablename__ = 'cost_calculations'

@@ -1,5 +1,5 @@
 from datetime import datetime
-from models import Session, TariffPlan, TariffComponent, Provider
+from api.db_models import Session, TariffPlan, TariffComponent, Provider
 
 def get_user_input():
     session = Session()

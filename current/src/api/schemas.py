@@ -21,6 +21,12 @@ class CustomerSchema(BaseModel):
     class Config:
         from_attributes = True
 
+class CustomerCreateSchema(BaseModel):
+    company_name: str
+    contact: str
+    address: str
+    region_id: int
+
 class MeterReadingSchema(BaseModel):
     id: int
     timestamp: datetime
@@ -64,6 +70,7 @@ class TariffComponentWithCategorySchema(BaseModel):
     effective_from: date
     rate_per_unit: float
     unit_type: str
+    charge_type: str
     multiplier: float
     notes: Optional[str]
     unit: Optional[str]
@@ -91,6 +98,22 @@ class CostCalculationSchema(BaseModel):
     calculated_cost: float
     calculation_timestamp: datetime
 
+    class Config:
+        from_attributes = True
+
+class UnitDefinitionSchema(BaseModel):
+    id: int
+    unit: str
+    conversion_type: str
+    factor: float
+    factor_function: str | None = None
+    class Config:
+        from_attributes = True
+
+class FormulaSchema(BaseModel):
+    id: int
+    charge_type: str
+    expression: str
     class Config:
         from_attributes = True
 
