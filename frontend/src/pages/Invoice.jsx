@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Box, Button, Typography, Paper, Stack, TextField, Alert } from '@mui/material';
+import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
-import { Calculator, CheckCircle } from 'lucide-react';
+import { Calculator, CheckCircle, BarChart3 } from 'lucide-react';
 import { calculateInvoice } from '../utils/api';
 
 export default function Invoice() {
+  const navigate = useNavigate();
   const [customerId, setCustomerId] = useState('');
   const [tariffVersionId, setTariffVersionId] = useState('1'); // Default tariff version
   const [startDate, setStartDate] = useState('');
@@ -98,6 +100,12 @@ export default function Invoice() {
     } finally {
       setIsCalculating(false);
     }
+  };
+
+  const handleViewAnalysis = () => {
+    // Store invoice data in sessionStorage to pass to analysis page
+    sessionStorage.setItem('invoiceData', JSON.stringify(invoice));
+    navigate('/Analysis');
   };
 
   return (
@@ -272,6 +280,22 @@ export default function Invoice() {
                 <Typography variant="subtitle1">Efficiency</Typography>
                 <Typography variant="h5">{invoice.efficiency}%</Typography>
               </Paper>
+
+              <Box sx={{ mt: 3, textAlign: 'center' }}>
+                <Button
+                  variant="contained"
+                  sx={{ 
+                    backgroundColor: '#ea922f', 
+                    '&:hover': { backgroundColor: '#d47f22' },
+                    px: 3,
+                    py: 1.5
+                  }}
+                  onClick={handleViewAnalysis}
+                  startIcon={<BarChart3 />}
+                >
+                  View Analysis
+                </Button>
+              </Box>
             </Paper>
           )}
         </Paper>
