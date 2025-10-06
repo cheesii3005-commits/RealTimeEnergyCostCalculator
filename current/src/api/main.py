@@ -8,6 +8,30 @@ import sys
 
 from fastapi import FastAPI, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from typing import List, Dict, Optional
+from datetime import datetime, date
+from decimal import Decimal
+import uvicorn 
+
+# Import models and schemas
+import db_models
+from db_models import (
+    Region, Customer, MeterReading, TariffCategory, TariffComponent,
+    TariffApplicability, CostCalculation, MarketOpFee,
+    MeterCharge, Invoice, InvoiceBreakdown
+)
+from schemas import (
+    # GET SCHEMAS
+    RegionSchema, CustomerSchema, MeterReadingSchema, TariffCategorySchema,
+    TariffApplicabilitySchema, CostCalculationSchema,
+    MarketOpFeeSchema, MeterChargeSchema, InvoiceSchema, InvoiceBreakdownSchema, 
+    TariffComponentWithCategorySchema, CustomerInvoiceDetailSchema,     
+    # POST SCHEMAS
+    InvoiceCreate, InvoiceBreakdownCreate
+)
+
+# Optional deps used by specific endpoints below
+
 
 # Optional deps used by specific endpoints
 try:
@@ -325,13 +349,56 @@ def get_invoices_for_customer(customer_id: int, db: Session = Depends(get_db)):
 def get_invoice_breakdowns(db: Session = Depends(get_db)):
     return db.query(InvoiceBreakdown).all()
 
-@app.get("/unit_definitions", response_model=None if UnitDefinitionSchema is None else List[UnitDefinitionSchema])
+@app.get("/customer/{customer_id}/invoice-details", response_model=CustomerInvoiceDetailSchema)
+def get_customer_invoice_details(customer_id: int, db: Session = Depends(get_db)):
+    # Get the latest invoice for the customer
+    invoice = db.query(Invoice).filter(Invoice.customer_id == customer_id).order_by(Invoice.period_end.desc()).first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="No invoice found for this customer")
+    
+    # Get invoice breakdowns
+    breakdowns = db.query(InvoiceBreakdown).filter(InvoiceBreakdown.invoice_id == invoice.id).all()
+    
+    # Get customer's region
+    customer = db.query(Customer).filter(Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    
+    # Get tariff components for the customer's region
+    tariff_components = (
+        db.query(
+            TariffComponent.id,
+            TariffComponent.category_id,
+            TariffCategory.name.label("category_name"),
+            TariffComponent.effective_from,
+            TariffComponent.rate_per_unit,
+            TariffComponent.unit_type,
+            TariffComponent.multiplier,
+            TariffComponent.notes,
+            TariffComponent.unit,
+            TariffComponent.region_id,
+            TariffComponent.loss_factor,
+        )
+        .join(TariffCategory, TariffCategory.id == TariffComponent.category_id)
+        .filter(TariffComponent.region_id == customer.region_id)
+        .all()
+    )
+    
+    return {
+        "invoice": invoice,
+        "breakdowns": breakdowns,
+        "tariff_components": tariff_components
+    }
+
+# Supplementary lookup endpoints from dev branch
+@app.get("/unit_definitions", response_model=List[UnitDefinitionSchema])
 def get_unit_definitions(db: Session = Depends(get_db)):
     return db.query(UnitDefinition).all()
 
-@app.get("/formulas", response_model=None if FormulaSchema is None else List[FormulaSchema])
+@app.get("/formulas", response_model=List[FormulaSchema])
 def get_formulas(db: Session = Depends(get_db)):
     return db.query(Formula).all()
+
 
 @app.post("/invoices")
 def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):  # type: ignore
