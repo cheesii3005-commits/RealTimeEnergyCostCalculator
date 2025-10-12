@@ -1,0 +1,219 @@
+{
+  "aggregates": {
+    "total_usage": 1661.184,
+    "peak_usage": 965.1199999999999,
+    "off_peak_usage": 696.064,
+    "max_kva": 103.877,
+    "days": 1
+  },
+  "components": {
+    "VIC_Peak": {
+      "unit": "c/kWh",
+      "rate_raw": 11.5511,
+      "rate_converted": 0.115511,
+      "loss_factor": 1.06013,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.115511,
+        "loss_factor": 1.06013
+      },
+      "cost": 118.19
+    },
+    "VIC_Off_Peak": {
+      "unit": "c/kWh",
+      "rate_raw": 8.088,
+      "rate_converted": 0.08088,
+      "loss_factor": 1.06013,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.08088,
+        "loss_factor": 1.06013
+      },
+      "cost": 59.68
+    },
+    "LRECs": {
+      "unit": "c/kWh",
+      "rate_raw": 0.9663,
+      "rate_converted": 0.009663000000000001,
+      "loss_factor": 1.0596,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.009663000000000001,
+        "loss_factor": 1.0596
+      },
+      "cost": 17.01
+    },
+    "VEECs": {
+      "unit": "c/kWh",
+      "rate_raw": 1.3831,
+      "rate_converted": 0.013831,
+      "loss_factor": 1.0596,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.013831,
+        "loss_factor": 1.0596
+      },
+      "cost": 24.35
+    },
+    "SRECs": {
+      "unit": "c/kWh",
+      "rate_raw": 0.8451,
+      "rate_converted": 0.008451,
+      "loss_factor": 1.0596,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.008451,
+        "loss_factor": 1.0596
+      },
+      "cost": 14.88
+    },
+    "LLVT2_Peak_Energy": {
+      "unit": "c/kWh",
+      "rate_raw": 4.09,
+      "rate_converted": 0.0409,
+      "loss_factor": 1.0,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.0409,
+        "loss_factor": 1.0
+      },
+      "cost": 39.47
+    },
+    "LLVT2_Off_Peak_Energy": {
+      "unit": "c/kWh",
+      "rate_raw": 2.9,
+      "rate_converted": 0.028999999999999998,
+      "loss_factor": 1.0,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.028999999999999998,
+        "loss_factor": 1.0
+      },
+      "cost": 20.19
+    },
+    "LLVT2_Peak_Demand": {
+      "unit": "$/kVA/Mth",
+      "rate_raw": 11.6,
+      "rate_converted": 0.37419354838709673,
+      "loss_factor": 1.0,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.37419354838709673,
+        "loss_factor": 1.0
+      },
+      "cost": 38.87
+    },
+    "LLVT2_Summer_Incentive_Demand": {
+      "skipped": true,
+      "reason": "outside_season 2024-12-01 - 2025-03-31"
+    },
+    "AEMO_Market_Fee_30_Days": {
+      "unit": "c/day",
+      "rate_raw": 2.1756,
+      "rate_converted": 0.021756,
+      "loss_factor": 1.0,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.021756,
+        "loss_factor": 1.0
+      },
+      "cost": 0.02
+    },
+    "AEMO_Ancillary_Fee_UFE": {
+      "unit": "c/kWh",
+      "rate_raw": 0.0215,
+      "rate_converted": 0.000215,
+      "loss_factor": 1.0596,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.000215,
+        "loss_factor": 1.0596
+      },
+      "cost": 0.38
+    },
+    "AEMO_Market_Fee_Daily": {
+      "unit": "c/kWh",
+      "rate_raw": 0.0394,
+      "rate_converted": 0.000394,
+      "loss_factor": 1.0596,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 0.000394,
+        "loss_factor": 1.0596
+      },
+      "cost": 0.69
+    },
+    "Meter_Charge": {
+      "unit": "$/meter/year",
+      "rate_raw": 2400.0,
+      "rate_converted": 6.575342465753424,
+      "loss_factor": 1.0,
+      "variables": {
+        "total_usage": 1661.184,
+        "peak_usage": 965.12,
+        "off_peak_usage": 696.064,
+        "max_kva": 103.877,
+        "incentive_kva": 103.877,
+        "days": 1,
+        "rate": 6.575342465753424,
+        "loss_factor": 1.0
+      },
+      "cost": 6.58
+    }
+  }
+}

@@ -10,6 +10,10 @@ build/
 .pytest_cache/
 .venv
 venv/
+.env
+.venv
+venv/
+env/
 *.sqlite3
 *.db
 migrations/
@@ -21,14 +25,13 @@ instance/
 .vscode/launch.json
 .vscode/tasks.json
 
+
 # ---- NODE / JS / NPM ----
 node_modules/
 **/node_modules/
-**/frontend/node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
 .pnpm-debug.log
 coverage/
 dist/
@@ -57,3 +60,7 @@ Thumbs.db
 *.iml
 *.sublime-workspace
 *.sublime-project
+
+/v*.*
+/system_test_env
+/test
