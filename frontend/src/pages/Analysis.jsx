@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Bar, Pie, Line } from "react-chartjs-2"; // ← ✅ Added Line
 import {
   Chart as ChartJS,
@@ -59,6 +59,24 @@ export default function Analysis() {
   const [timePeriod, setTimePeriod] = useState("monthly");
   const [provider, setProvider] = useState("all");
   const [chargeType, setChargeType] = useState("all");
+  const [invoiceData, setInvoiceData] = useState(null);
+  const [useInvoiceData, setUseInvoiceData] = useState(false);
+
+  // Load invoice data from sessionStorage on component mount
+  useEffect(() => {
+    const storedInvoiceData = sessionStorage.getItem('invoiceData');
+    if (storedInvoiceData) {
+      try {
+        const parsedData = JSON.parse(storedInvoiceData);
+        setInvoiceData(parsedData);
+        setUseInvoiceData(true);
+        // Clear the sessionStorage after loading
+        sessionStorage.removeItem('invoiceData');
+      } catch (error) {
+        console.error('Error parsing invoice data:', error);
+      }
+    }
+  }, []);
 
   const baseData = {
     VIC_Peak: 6107.14,
@@ -76,8 +94,55 @@ export default function Analysis() {
     Meter_Charge: 196.72,
   };
 
-  const labels = Object.keys(baseData);
-  const values = labels.map((key) => baseData[key]);
+  // Function to get data based on whether we're using invoice data or base data
+  const getDataForVisualization = () => {
+    if (useInvoiceData && invoiceData) {
+      // For cost breakdown charts, use component breakdown data
+      if (invoiceData.componentBreakdown && Object.keys(invoiceData.componentBreakdown).length > 0) {
+        return Object.fromEntries(
+          Object.entries(invoiceData.componentBreakdown).map(([key, value]) => [
+            key, 
+            value.cost || 0
+          ])
+        );
+      } else {
+        // Fallback: create basic breakdown from usage data
+        const peakUsage = invoiceData.usageBreakdown.find(item => item.period === 'Peak Hours')?.units || 0;
+        const offPeakUsage = invoiceData.usageBreakdown.find(item => item.period === 'Off-Peak')?.units || 0;
+        
+        // Estimate costs based on usage (this is a simplified approach)
+        const totalUsage = peakUsage + offPeakUsage;
+        if (totalUsage > 0) {
+          const peakCost = (peakUsage / totalUsage) * invoiceData.totalCost;
+          const offPeakCost = (offPeakUsage / totalUsage) * invoiceData.totalCost;
+          
+          return {
+            'Peak Hours': peakCost,
+            'Off-Peak Hours': offPeakCost
+          };
+        }
+      }
+    }
+    return baseData;
+  };
+
+  // Function to get usage data for peak/off-peak charts
+  const getUsageDataForVisualization = () => {
+    if (useInvoiceData && invoiceData) {
+      return {
+        VIC_Peak: invoiceData.usageBreakdown.find(item => item.period === 'Peak Hours')?.units || 0,
+        VIC_Off_Peak: invoiceData.usageBreakdown.find(item => item.period === 'Off-Peak')?.units || 0,
+      };
+    }
+    return {
+      VIC_Peak: baseData.VIC_Peak,
+      VIC_Off_Peak: baseData.VIC_Off_Peak,
+    };
+  };
+
+  const currentData = getDataForVisualization();
+  const labels = Object.keys(currentData);
+  const values = labels.map((key) => currentData[key]);
 
   const colourScheme = [
     "#ea922f", "#ffcc80", "#4db6ac", "#9575cd", "#81c784",
@@ -88,7 +153,7 @@ export default function Analysis() {
     labels,
     datasets: [
       {
-        label: "Cost Breakdown",
+        label: useInvoiceData ? "Invoice Cost Breakdown" : "Cost Breakdown",
         data: values,
         backgroundColor: labels.map((_, i) => colourScheme[i % colourScheme.length]),
         borderWidth: 1,
@@ -98,18 +163,19 @@ export default function Analysis() {
 
   const timeFrames = ["Jan", "Feb", "Mar", "Apr", "May"];
 
+  const usageData = getUsageDataForVisualization();
   const peakOffPeakStackedData = {
     labels: timeFrames,
     datasets: [
       {
         label: "Peak",
-        data: timeFrames.map(() => baseData.VIC_Peak / timeFrames.length),
+        data: timeFrames.map(() => (usageData.VIC_Peak || 0) / timeFrames.length),
         backgroundColor: colourScheme[0],
         stack: "usage",
       },
       {
         label: "Off-Peak",
-        data: timeFrames.map(() => baseData.VIC_Off_Peak / timeFrames.length),
+        data: timeFrames.map(() => (usageData.VIC_Off_Peak || 0) / timeFrames.length),
         backgroundColor: colourScheme[1],
         stack: "usage",
       },
@@ -135,8 +201,14 @@ export default function Analysis() {
   };
 
   const groupedBarData = {
-    labels: ["VIC_Peak", "VIC_Off_Peak", "LRECs", "VEECs", "SRECs", "LLVT2_Peak_Energy", "LLVT2_Off_Peak_Energy", "LLVT2_Peak_Demand", "LLVT2_Summer_Incentive_Demand"],
-    datasets: [
+    labels: useInvoiceData ? Object.keys(currentData) : ["VIC_Peak", "VIC_Off_Peak", "LRECs", "VEECs", "SRECs", "LLVT2_Peak_Energy", "LLVT2_Off_Peak_Energy", "LLVT2_Peak_Demand", "LLVT2_Summer_Incentive_Demand"],
+    datasets: useInvoiceData ? [
+      {
+        label: "Invoice Cost Breakdown",
+        data: Object.values(currentData),
+        backgroundColor: Object.keys(currentData).map((_, i) => colourScheme[i % colourScheme.length]),
+      },
+    ] : [
       {
         label: "Shell",
         data: [6107.14, 3747.81, 958.17, 1371.47, 837.99, 1405.13, 1717.56, 3062.4, 2315.28],
@@ -204,9 +276,16 @@ export default function Analysis() {
     const labels = timeframesByPeriod[timePeriod];
     const multiplier = providerMultiplier[provider] || 1;
 
-    const total = Object.entries(baseData)
-      .filter(([key]) => chargeType === "all" || (chargeType === "energy" && energyKeys.includes(key)))
-      .reduce((sum, [key, val]) => sum + val, 0) * multiplier;
+    let total;
+    if (useInvoiceData && invoiceData) {
+      // For invoice data, use the total cost
+      total = invoiceData.totalCost * multiplier;
+    } else {
+      // For demo data, use the current data
+      total = Object.entries(currentData)
+        .filter(([key]) => chargeType === "all" || (chargeType === "energy" && energyKeys.includes(key)))
+        .reduce((sum, [key, val]) => sum + val, 0) * multiplier;
+    }
 
     const perStep = total / labels.length;
     const data = labels.map(() => perStep);
@@ -215,7 +294,7 @@ export default function Analysis() {
       labels,
       datasets: [
         {
-          label: "Total Energy Cost",
+          label: useInvoiceData ? "Invoice Energy Cost" : "Total Energy Cost",
           data,
           borderColor: "#ea922f",
           backgroundColor: "rgba(234,146,47,0.2)",
@@ -266,10 +345,25 @@ export default function Analysis() {
       >
         <Box sx={{ width: "100%", flexGrow: 1, display: "flex", flexDirection: "column", justifyContent: "center", pb: 6 }}>
           <Box sx={{ textAlign: "center", mb: 4 }}>
-            <Typography variant="h3" gutterBottom>Energy Analytics Dashboard</Typography>
-            <Typography variant="subtitle1" color="text.secondary">
-              Monitor your energy consumption in real-time and optimise your usage patterns with detailed cost breakdowns and actionable insights.
+            <Typography variant="h3" gutterBottom>
+              {useInvoiceData ? "Invoice Analysis Dashboard" : "Energy Analytics Dashboard"}
             </Typography>
+            <Typography variant="subtitle1" color="text.secondary">
+              {useInvoiceData 
+                ? `Analysis of invoice data for Customer ${invoiceData?.customerId} - ${invoiceData?.billingPeriod}`
+                : "Monitor your energy consumption in real-time and optimise your usage patterns with detailed cost breakdowns and actionable insights."
+              }
+            </Typography>
+            {useInvoiceData && invoiceData && (
+              <Box sx={{ mt: 2, p: 2, backgroundColor: '#fff3e0', borderRadius: 1, border: '1px solid #ea922f' }}>
+                <Typography variant="h6" color="text.primary">
+                  Total Cost: ${invoiceData.totalCost.toFixed(2)} | Total Units: {invoiceData.totalUnits.toFixed(2)} kWh
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Savings: ${invoiceData.savings.toFixed(2)} | Efficiency: {invoiceData.efficiency}%
+                </Typography>
+              </Box>
+            )}
           </Box>
 
           {/* ⬇️ Drop-down filters */}
@@ -312,7 +406,9 @@ export default function Analysis() {
           <Grid container spacing={4} justifyContent="center" sx={{ mb: 4 }}>
             <Grid item xs={12}>
               <Paper sx={{ p: 3, backgroundColor: "#f4f4f4", border: "2px solid #ea922f", borderRadius: 2 }}>
-                <Typography variant="h5" gutterBottom>Total Energy Cost Over Time</Typography>
+                <Typography variant="h5" gutterBottom>
+                  {useInvoiceData ? "Invoice Energy Cost Over Time" : "Total Energy Cost Over Time"}
+                </Typography>
                 <Box sx={{ height: 200, px: 0, py: 2 }}>
                   <Line data={generateLineChartData()} options={lineChartOptions} />
                 </Box>
@@ -323,7 +419,9 @@ export default function Analysis() {
           <Grid container spacing={4} justifyContent="center">
             <Grid item xs={12} lg={4}>
               <Paper sx={{ p: 3, height: "100%", backgroundColor: "#f4f4f4", border: "2px solid #ea922f", borderRadius: 2 }}>
-                <Typography variant="h5" gutterBottom>Cost Breakdown by Charge Type</Typography>
+                <Typography variant="h5" gutterBottom>
+                  {useInvoiceData ? "Invoice Cost Breakdown" : "Cost Breakdown by Charge Type"}
+                </Typography>
                 <Box sx={{ height: 400, p: 2 }}>
                   <Pie data={pieData} options={{
                     maintainAspectRatio: false,
@@ -345,7 +443,9 @@ export default function Analysis() {
 
             <Grid item xs={12} lg={4}>
               <Paper sx={{ p: 3, height: "100%", backgroundColor: "#f4f4f4", border: "2px solid #ea922f", borderRadius: 2 }}>
-                <Typography variant="h5" gutterBottom>Provider Cost Comparison</Typography>
+                <Typography variant="h5" gutterBottom>
+                  {useInvoiceData ? "Invoice Data Breakdown" : "Provider Cost Comparison"}
+                </Typography>
                 <Box sx={{ height: 400, p: 2 }}>
                   <Bar data={groupedBarData} options={groupedBarOptions} />
                 </Box>
@@ -354,7 +454,9 @@ export default function Analysis() {
 
             <Grid item xs={12} lg={4}>
               <Paper sx={{ p: 3, height: "100%", backgroundColor: "#f4f4f4", border: "2px solid #ea922f", borderRadius: 2 }}>
-                <Typography variant="h5" gutterBottom>Peak vs Off-Peak Over Time</Typography>
+                <Typography variant="h5" gutterBottom>
+                  {useInvoiceData ? "Invoice Peak vs Off-Peak" : "Peak vs Off-Peak Over Time"}
+                </Typography>
                 <Box sx={{ height: 400, p: 2 }}>
                   <Bar data={peakOffPeakStackedData} options={peakOffPeakOptions} />
                 </Box>

@@ -274,12 +274,13 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     # Compute days in period (inclusive of start date but not end date)
     days = max(1, (end.date() - start.date()).days)
 
-    # Aggregate usage (kWh) by band
+    # Aggregate usage (kWh) by band and track kVA demand
     total_usage: float = 0.0
     peak_usage: float = 0.0
     off_peak_usage: float = 0.0
     shoulder_usage: float = 0.0
-    # Additional buckets for potential network usage (approximate using retail usage)
+    max_kva: float = 0.0
+    incentive_kva: float = 0.0
     
     # Debug: Track processed readings
     processed_count = 0
@@ -291,6 +292,14 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     for r in readings:
         total_usage += float(r.kwh_used)
         processed_count += 1
+        
+        # Track kVA demand if available
+        if r.kva_demand is not None:
+            kva_value = float(r.kva_demand)
+            max_kva = max(max_kva, kva_value)
+            # For incentive kVA, we'll use the same value for now
+            # In a real system, this might be calculated differently
+            incentive_kva = max(incentive_kva, kva_value)
         
         # Determine which time band this reading falls into
         band_id = assign_band(r.timestamp, canonical)
@@ -307,14 +316,11 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     # Debug: Log processing summary
     logger.info(f"Processed {processed_count} readings, total_usage: {total_usage:.4f} kWh")
     logger.info(f"Peak: {peak_usage:.4f} kWh, Off-peak: {off_peak_usage:.4f} kWh, Shoulder: {shoulder_usage:.4f} kWh")
+    logger.info(f"Max kVA: {max_kva:.4f} kVA, Incentive kVA: {incentive_kva:.4f} kVA")
+    
     # Approximate network usage as equal to retail usage (we have no separate network meter)
     network_peak_usage: float = peak_usage
     network_off_peak_usage: float = off_peak_usage
-
-    # Demand metrics (placeholder: assume no kva data available)
-    # If future meter data includes kva readings, these should be computed here.
-    max_kva: float = 0.0
-    incentive_kva: float = 0.0
 
     # Loss factor default
     default_loss_factor = 1.0
@@ -443,7 +449,11 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     return {
         'total_cost': round(total_cost, 4),
         'breakdown': breakdown,
-        'units': 'AUD'
+        'units': 'AUD',
+        'total_usage': round(total_usage, 4),
+        'peak_usage': round(peak_usage, 4),
+        'off_peak_usage': round(off_peak_usage, 4),
+        'shoulder_usage': round(shoulder_usage, 4)
     }
 
 

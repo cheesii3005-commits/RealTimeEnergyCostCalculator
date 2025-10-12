@@ -1,5 +1,8 @@
-from datetime import datetime, date
-from typing import Optional, List, Dict, Any
+from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime
 
 import json
 import logging
@@ -46,22 +49,10 @@ try:
 except Exception:
     from database import get_db, engine  # type: ignore
 
-# Models
-try:
-    import db_models  # local-style
-    from db_models import (
-        Region, Customer, MeterReading, TariffCategory, TariffComponent,
-        TariffApplicability, CostCalculation, MarketOpFee,
-        MeterCharge, Invoice, InvoiceBreakdown, UnitDefinition, Formula
-    )
-except Exception:
-    # core-style
-    from core import models as db_models  # type: ignore
-    from core.models import (  # type: ignore
-        Region, Customer, MeterReading, TariffCategory, TariffComponent,
-        TariffApplicability, CostCalculation, MarketOpFee,
-        MeterCharge, Invoice, InvoiceBreakdown, UnitDefinition, Formula
-    )
+from core.database import get_db
+from core.services.calc import calculate_bill, upsert_calc_run
+from core.services.checksum import compute_checksum
+from core.models import CalcRun, TariffVersion
 
 # Pydantic schemas (if present)
 # ---- Schemas (if present) ----
@@ -103,12 +94,34 @@ app = FastAPI(title="Energy Cost Calculator API")
 # ====== Calculator + Validation (from dev) ======
 from pydantic import BaseModel
 
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],  # Frontend URLs
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
 class CalcStoreRequest(BaseModel):
     customer_id: int
     tariff_version_id: int
     start: datetime
     end: datetime
     force: Optional[bool] = False
+
+# Add OPTIONS handlers for CORS preflight
+@app.options("/validate")
+async def validate_options():
+    return {"message": "OK"}
+
+@app.options("/calculate")
+async def calculate_options():
+    return {"message": "OK"}
+
+@app.options("/upload-tariff")
+async def upload_tariff_options():
+    return {"message": "OK"}
 
 @app.post("/calculate")
 def calculate_and_store(req: CalcStoreRequest, db: Session = Depends(get_db)):
@@ -133,35 +146,6 @@ def calculate_and_store(req: CalcStoreRequest, db: Session = Depends(get_db)):
 
     return {"calc_run_id": run_id, **result}
 
-@app.get("/customers/{customer_id}/bills")
-def get_bill(customer_id: int, start: datetime, end: datetime, tariff_version_id: int, db: Session = Depends(get_db)):
-    # Uses latest stored run for (customer, tariff) or computes if missing
-    from sqlalchemy import select
-    try:
-        from core.models import CalcRun  # type: ignore
-    except Exception:
-        # If CalcRun isn't available in this layout, compute on demand
-        CalcRun = None
-
-    if CalcRun:
-        row = db.execute(
-            select(CalcRun).where(
-                CalcRun.customer_id == customer_id,
-                CalcRun.tariff_version_id == tariff_version_id
-            ).order_by(CalcRun.id.desc())
-        ).scalars().first()
-    else:
-        row = None
-
-    if not row or not getattr(row, "result_summary_json", None):
-        if not (calculate_bill and upsert_calc_run and compute_checksum):
-            raise HTTPException(status_code=500, detail="Calculation services not available")
-        checksum = compute_checksum(db, customer_id, tariff_version_id, start, end)
-        result = calculate_bill(db, customer_id, tariff_version_id, start, end)
-        run_id = upsert_calc_run(db, customer_id, tariff_version_id, start, end, checksum, result)
-        return {"calc_run_id": run_id, **result}
-
-    return {"calc_run_id": row.id, **row.result_summary_json.get("result", {})}
 
 @app.post("/validate")
 def validate_tariff(tariff: Dict[str, Any]):
@@ -240,198 +224,103 @@ def validate_tariff(tariff: Dict[str, Any]):
         return {"valid": False, "errors": errors}
     return {"valid": True}
 
-# ====== CRUD / Query Endpoints (from main) ======
+# Upload tariff endpoint - validates then saves to database
+@app.post("/upload-tariff")
+def upload_tariff(tariff: Dict[str, Any], db: Session = Depends(get_db)):
+    """
+    Upload and save a tariff to the database.
+    First validates the tariff structure, then saves if valid.
+    Returns the tariff_version_id for use in calculations.
+    """
+    # First validate the tariff
+    validation_result = validate_tariff(tariff)
+    
+    if not validation_result["valid"]:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Tariff validation failed: {', '.join(validation_result['errors'])}"
+        )
+    
+    # If valid, save to database
+    try:
+        # Create new tariff version
+        tariff_version = TariffVersion(
+            tariff_plan_id=1,  # You might want to make this dynamic
+            version=1,  # Integer version number
+            canonical_json=tariff,
+            uploaded_by="api_upload",
+            effective_from=datetime.strptime(tariff.get("effective_from", "2024-01-01"), "%Y-%m-%d").date(),
+            effective_to=None,  # No end date by default
+            created_at=datetime.now()
+        )
+        
+        db.add(tariff_version)
+        db.commit()
+        db.refresh(tariff_version)
+        
+        logger.info(f"Successfully uploaded tariff with ID: {tariff_version.id}")
+        
+        return {
+            "success": True,
+            "tariff_version_id": tariff_version.id,
+            "message": "Tariff uploaded and saved successfully"
+        }
+        
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to save tariff: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to save tariff: {str(e)}"
+        )
 
-# Create tables if metadata available
-try:
-    db_models.Base.metadata.create_all(bind=engine)  # type: ignore
-except Exception:
-    pass
-
-@app.get("/regions", response_model=None if RegionSchema is None else List[RegionSchema])
-def get_regions(db: Session = Depends(get_db)):
-    return db.query(Region).all()
-
-@app.get("/regions/{region_id}", response_model=None if RegionSchema is None else RegionSchema)
-def get_region(region_id: int, db: Session = Depends(get_db)):
-    region = db.query(Region).filter(Region.region_id == region_id).first()
-    if not region:
-        raise HTTPException(status_code=404, detail="Region not found")
-    return region
-
-@app.get("/customers", response_model=None if CustomerSchema is None else List[CustomerSchema])
-def get_customers(db: Session = Depends(get_db)):
-    return db.query(Customer).all()
-
-@app.post("/customers", response_model=None if CustomerSchema is None else CustomerSchema)
-def create_customer(customer: CustomerCreateSchema, db: Session = Depends(get_db)):  # type: ignore
-    db_customer = db_models.Customer(
-        company_name=customer.company_name,
-        contact=customer.contact,
-        address=customer.address,
-        region_id=customer.region_id
-    )
-    db.add(db_customer)
-    db.commit()
-    db.refresh(db_customer)
-    return db_customer
-
-@app.get("/meter_readings", response_model=None if MeterReadingSchema is None else List[MeterReadingSchema])
-def get_meter_readings(
-    customer_id: int = Query(..., description="Customer ID is required"),
-    start: Optional[date] = Query(None),
-    end: Optional[date] = Query(None),
+# Get most recent bill for customer (no date input needed)
+@app.get("/customers/{customer_id}/bills")
+def get_customer_bills(
+    customer_id: int,
+    tariff_version_id: int = Query(...),
     db: Session = Depends(get_db)
 ):
-    query = db.query(MeterReading).filter(MeterReading.customer_id == customer_id)
-    if start:
-        start_dt = datetime.combine(start, datetime.min.time())
-        query = query.filter(MeterReading.timestamp >= start_dt)
-    if end:
-        end_dt = datetime.combine(end, datetime.max.time())
-        query = query.filter(MeterReading.timestamp <= end_dt)
-    return query.all()
-
-@app.get("/tariff_categories", response_model=None if TariffCategorySchema is None else List[TariffCategorySchema])
-def get_tariff_categories(db: Session = Depends(get_db)):
-    return db.query(TariffCategory).all()
-
-@app.get("/tariff_components", response_model=None if TariffComponentWithCategorySchema is None else List[TariffComponentWithCategorySchema])
-def get_tariff_components(region_id: int = Query(...), db: Session = Depends(get_db)):
-    results = (
-        db.query(
-            TariffComponent.id,
-            TariffComponent.category_id,
-            TariffCategory.name.label("category_name"),
-            TariffComponent.effective_from,
-            TariffComponent.rate_per_unit,
-            TariffComponent.unit_type,
-            TariffComponent.multiplier,
-            TariffComponent.notes,
-            TariffComponent.unit,
-            TariffComponent.region_id,
-            TariffComponent.loss_factor,
-            TariffComponent.charge_type,
-        )
-        .join(TariffCategory, TariffCategory.id == TariffComponent.category_id)
-        .filter(TariffComponent.region_id == region_id)
-        .all()
-    )
-    return results
-
-@app.get("/tariff_applicability", response_model=None if TariffApplicabilitySchema is None else List[TariffApplicabilitySchema])
-def get_tariff_applicability(db: Session = Depends(get_db)):
-    return db.query(TariffApplicability).all()
-
-@app.get("/cost_calculations", response_model=None if CostCalculationSchema is None else List[CostCalculationSchema])
-def get_cost_calculations(db: Session = Depends(get_db)):
-    return db.query(CostCalculation).all()
-
-@app.get("/market_op_fees", response_model=None if MarketOpFeeSchema is None else List[MarketOpFeeSchema])
-def get_market_op_fees(db: Session = Depends(get_db)):
-    return db.query(MarketOpFee).all()
-
-@app.get("/meter_charges", response_model=None if MeterChargeSchema is None else List[MeterChargeSchema])
-def get_meter_charges(db: Session = Depends(get_db)):
-    return db.query(MeterCharge).all()
-
-@app.get("/invoices", response_model=None if InvoiceSchema is None else List[InvoiceSchema])
-def get_invoices(db: Session = Depends(get_db)):
-    return db.query(Invoice).all()
-
-@app.get("/invoices/{customer_id}", response_model=None if InvoiceSchema is None else List[InvoiceSchema])
-def get_invoices_for_customer(customer_id: int, db: Session = Depends(get_db)):
-    invoices = db.query(Invoice).filter(Invoice.customer_id == customer_id).all()
-    if not invoices:
-        raise HTTPException(status_code=404, detail="No invoices found for this customer")
-    return invoices
-
-@app.get("/invoice_breakdowns", response_model=None if InvoiceBreakdownSchema is None else List[InvoiceBreakdownSchema])
-def get_invoice_breakdowns(db: Session = Depends(get_db)):
-    return db.query(InvoiceBreakdown).all()
-
-@app.get("/customer/{customer_id}/invoice-details", response_model=CustomerInvoiceDetailSchema)
-def get_customer_invoice_details(customer_id: int, db: Session = Depends(get_db)):
-    # Get the latest invoice for the customer
-    invoice = db.query(Invoice).filter(Invoice.customer_id == customer_id).order_by(Invoice.period_end.desc()).first()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="No invoice found for this customer")
-    
-    # Get invoice breakdowns
-    breakdowns = db.query(InvoiceBreakdown).filter(InvoiceBreakdown.invoice_id == invoice.id).all()
-    
-    # Get customer's region
-    customer = db.query(Customer).filter(Customer.id == customer_id).first()
-    if not customer:
-        raise HTTPException(status_code=404, detail="Customer not found")
-    
-    # Get tariff components for the customer's region
-    tariff_components = (
-        db.query(
-            TariffComponent.id,
-            TariffComponent.category_id,
-            TariffCategory.name.label("category_name"),
-            TariffComponent.effective_from,
-            TariffComponent.rate_per_unit,
-            TariffComponent.unit_type,
-            TariffComponent.multiplier,
-            TariffComponent.notes,
-            TariffComponent.unit,
-            TariffComponent.region_id,
-            TariffComponent.loss_factor,
-        )
-        .join(TariffCategory, TariffCategory.id == TariffComponent.category_id)
-        .filter(TariffComponent.region_id == customer.region_id)
-        .all()
-    )
-    
-    return {
-        "invoice": invoice,
-        "breakdowns": breakdowns,
-        "tariff_components": tariff_components
-    }
-
-# Supplementary lookup endpoints from dev branch
-@app.get("/unit_definitions", response_model=List[UnitDefinitionSchema])
-def get_unit_definitions(db: Session = Depends(get_db)):
-    return db.query(UnitDefinition).all()
-
-@app.get("/formulas", response_model=None if FormulaSchema is None else List[FormulaSchema])
-def get_formulas(db: Session = Depends(get_db)):
-    return db.query(Formula).all()
-
-
-@app.post("/invoices")
-def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):  # type: ignore
-    if not db.query(Customer).filter_by(id=payload.customer_id).first():
-        raise HTTPException(status_code=404, detail="Customer not found")
-
-    new_invoice = Invoice(
-        customer_id=payload.customer_id,
-        period_start=payload.period_start,
-        period_end=payload.period_end,
-        total_cost=payload.total_cost
-    )
-    db.add(new_invoice)
-    db.flush()
-
-    for b in payload.breakdowns:
-        if not db.query(TariffComponent).filter_by(id=b.component_id).first():
-            raise HTTPException(status_code=400, detail=f"Component ID {b.component_id} does not exist")
-        db.add(InvoiceBreakdown(
-            invoice_id=new_invoice.id,
-            component_id=b.component_id,
-            units_used=b.units_used,
-            cost=b.cost
-        ))
-
-    db.commit()
-    return {"message": "Invoice and breakdowns created", "invoice_id": new_invoice.id}
-
-# ---- Run App (optional) ----
-if __name__ == "__main__":
+    """
+    Get the most recent bill for a customer.
+    Returns the latest calculation result without requiring date inputs.
+    """
+    # Get the most recent calculation for this customer and tariff
     try:
-        import uvicorn  # defer import for environments without it
-        uvicorn.run(app, host="0.0.0.0", port=8000)
+        from sqlalchemy import select
+        row = db.execute(
+            select(CalcRun).where(
+                CalcRun.customer_id == customer_id,
+                CalcRun.tariff_version_id == tariff_version_id
+            ).order_by(CalcRun.id.desc())
+        ).scalars().first()
+
+        if not row:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No calculations found for customer {customer_id} with tariff version {tariff_version_id}"
+            )
+
+        if not row.result_summary_json:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No result data found for calculation {row.id}"
+            )
+
+        result = row.result_summary_json.get("result", {})
+        
+        return {
+            "calc_run_id": row.id,
+            "customer_id": customer_id,
+            "tariff_version_id": tariff_version_id,
+            "calculated_at": row.finished_at.isoformat() if row.finished_at else None,
+            **result
+        }
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error("Failed to launch uvicorn: %s", e)
+        logger.error(f"Error in get_customer_bills: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Internal server error: {str(e)}"
+        )

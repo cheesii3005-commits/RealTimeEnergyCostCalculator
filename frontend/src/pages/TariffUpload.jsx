@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { Box, Button, Typography, Paper, Stack, TextField, Alert } from '@mui/material';
+import { Box, Button, Typography, Paper, Stack, TextField, Alert, CircularProgress } from '@mui/material';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { useNavigate } from 'react-router-dom';
+import { validateTariff, saveTariff } from '../utils/api';
 
 export default function TariffManagementAdmin() {
   const fileInputRef = useRef(null);
@@ -14,6 +15,10 @@ export default function TariffManagementAdmin() {
   const [success, setSuccess] = useState('');
   const [currentStep, setCurrentStep] = useState(0);
   const [tariffData, setTariffData] = useState(null);
+  const [isValidating, setIsValidating] = useState(false);
+  const [validationResult, setValidationResult] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [savedTariffId, setSavedTariffId] = useState(null);
 
   // Handle file upload
   const handleFile = (file) => {
@@ -34,9 +39,9 @@ export default function TariffManagementAdmin() {
       try {
         const json = JSON.parse(e.target.result);
 
-        // Structure validation
-        if (!json.tariffs || !Array.isArray(json.tariffs) || json.tariffs.length === 0) {
-          setError('Invalid tariff structure: "tariffs" array is missing or empty.');
+        // Structure validation - check for required tariff fields
+        if (!json.provider || !json.tariff_code || !json.components || !Array.isArray(json.components)) {
+          setError('Invalid tariff structure: missing required fields (provider, tariff_code, components).');
           setSuccess('');
           setFileName('');
           setFileSize('');
@@ -86,20 +91,64 @@ export default function TariffManagementAdmin() {
     setError('');
     setSuccess('');
     setTariffData(null);
+    setSavedTariffId(null);
     fileInputRef.current.value = '';
     setCurrentStep(0);
   };
 
-  // Step 1: validate tariff structure
-  const validateTariff = () => {
-    if (!tariffData || !tariffData.tariffs || tariffData.tariffs.length === 0) {
+  // Step 1: validate tariff structure using backend API
+  const validateTariffStructure = async () => {
+    if (!tariffData || !tariffData.provider || !tariffData.components) {
       setError('Tariff JSON structure is invalid.');
       setSuccess('');
       return;
     }
+
+    setIsValidating(true);
     setError('');
-    setSuccess('Tariff structure validated successfully!');
-    setCurrentStep(2);
+    setSuccess('');
+
+    try {
+      // Call the backend validation endpoint
+      const result = await validateTariff(tariffData);
+      setValidationResult(result);
+
+      if (result.valid) {
+        setSuccess('Tariff structure validated successfully!');
+        setCurrentStep(2);
+      } else {
+        setError(`Validation failed: ${result.errors.join(', ')}`);
+      }
+    } catch (error) {
+      console.error('Validation error:', error);
+      setError(`Validation failed: ${error.message}`);
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  // Step 2: save validated tariff to database
+  const handleSaveTariff = async () => {
+    setIsSaving(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const result = await saveTariff(tariffData);
+      
+      if (result.success && result.tariff_version_id) {
+        setSavedTariffId(result.tariff_version_id);
+        setSuccess(`Tariff saved successfully! Tariff ID: ${result.tariff_version_id}`);
+        setCurrentStep(3);
+      } else {
+        setError('Failed to save tariff: No ID returned');
+      }
+    } catch (error) {
+      console.error('Save error:', error);
+      setError(`Failed to save tariff: ${error.message}`);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -125,7 +174,7 @@ export default function TariffManagementAdmin() {
 
         {/* Stepper */}
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 4 }}>
-          {['Upload JSON', 'Validate Tariff', 'Save Tariff', 'Calculate Invoice'].map((label, index) => (
+          {['Upload Tariff', 'Validate Tariff', 'Save Tariff', 'Calculate Invoice'].map((label, index) => (
             <Box
               key={index}
               sx={{
@@ -201,11 +250,17 @@ export default function TariffManagementAdmin() {
             {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
 
             <Stack direction="row" spacing={2} justifyContent="center">
-              <Button variant="outlined" onClick={() => setCurrentStep(0)} sx={{ color: '#ea922f', borderColor: '#ea922f' }}>
+              <Button variant="outlined" onClick={() => setCurrentStep(0)} sx={{ color: '#ea922f', borderColor: '#ea922f' }} disabled={isValidating}>
                 Back
               </Button>
-              <Button variant="contained" sx={{ backgroundColor: '#ea922f', '&:hover': { backgroundColor: '#d47f22' } }} onClick={validateTariff}>
-                Validate Tariff
+              <Button 
+                variant="contained" 
+                sx={{ backgroundColor: '#ea922f', '&:hover': { backgroundColor: '#d47f22' } }} 
+                onClick={validateTariffStructure}
+                disabled={isValidating}
+                startIcon={isValidating ? <CircularProgress size={20} color="inherit" /> : null}
+              >
+                {isValidating ? 'Validating...' : 'Validate Tariff'}
               </Button>
             </Stack>
           </Paper>
@@ -220,11 +275,17 @@ export default function TariffManagementAdmin() {
             {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
             <Stack direction="row" spacing={2} justifyContent="center">
-              <Button variant="outlined" onClick={() => setCurrentStep(1)} sx={{ color: '#ea922f', borderColor: '#ea922f' }}>
+              <Button variant="outlined" onClick={() => setCurrentStep(1)} sx={{ color: '#ea922f', borderColor: '#ea922f' }} disabled={isSaving}>
                 Back
               </Button>
-              <Button variant="contained" sx={{ backgroundColor: '#ea922f', '&:hover': { backgroundColor: '#d47f22' } }} onClick={() => setCurrentStep(3)}>
-                Save Tariff
+              <Button 
+                variant="contained" 
+                sx={{ backgroundColor: '#ea922f', '&:hover': { backgroundColor: '#d47f22' } }} 
+                onClick={handleSaveTariff}
+                disabled={isSaving}
+                startIcon={isSaving ? <CircularProgress size={20} color="inherit" /> : null}
+              >
+                {isSaving ? 'Saving...' : 'Save Tariff'}
               </Button>
             </Stack>
           </Paper>
@@ -233,13 +294,38 @@ export default function TariffManagementAdmin() {
         {currentStep === 3 && (
           <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600 }}>
             <Typography variant="h6" gutterBottom>
-              Run Energy Cost Calculation
+              Tariff Saved Successfully!
             </Typography>
             <Alert severity="success" sx={{ mb: 2 }}>
               Tariff saved successfully! Now you can run calculations for customers.
             </Alert>
 
-              <Stack direction="row" spacing={2} justifyContent="center">
+            {savedTariffId && (
+              <Box sx={{ 
+                p: 2, 
+                backgroundColor: '#f5f5f5', 
+                borderRadius: 2, 
+                mb: 2,
+                border: '2px solid #ea922f'
+              }}>
+                <Typography variant="h6" color="primary" gutterBottom>
+                  Your Tariff ID
+                </Typography>
+                <Typography variant="h4" sx={{ 
+                  fontFamily: 'monospace', 
+                  fontWeight: 'bold',
+                  color: '#ea922f',
+                  textAlign: 'center'
+                }}>
+                  {savedTariffId}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1, textAlign: 'center' }}>
+                  Use this ID when calculating invoices for customers
+                </Typography>
+              </Box>
+            )}
+
+            <Stack direction="row" spacing={2} justifyContent="center">
               <Button variant="outlined" onClick={() => setCurrentStep(2)} sx={{ color: '#ea922f', borderColor: '#ea922f' }}>
                 Back
               </Button>

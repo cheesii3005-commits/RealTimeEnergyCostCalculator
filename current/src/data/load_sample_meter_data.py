@@ -40,13 +40,13 @@ def _normalize(col: str) -> str:
     return re.sub(r"[^a-z0-9]", "", col.lower())
 
 
-def guess_columns(df: pd.DataFrame) -> Tuple[str, str]:
-    """Attempt to guess the timestamp and usage columns from a DataFrame.
+def guess_columns(df: pd.DataFrame) -> Tuple[str, str, str]:
+    """Attempt to guess the timestamp, usage, and kVA columns from a DataFrame.
 
     Timestamp columns are those whose normalized name contains ``date``,
     ``time`` or ``timestamp``.  Usage columns are those whose normalized name
-    contains ``kwh``, ``kw`` or ``usage``.  Returns a tuple of the original
-    column names (timestamp_col, usage_col).
+    contains ``kwh``, ``kw`` or ``usage``.  kVA columns are those whose normalized name
+    contains ``kva``.  Returns a tuple of the original column names (timestamp_col, usage_col, kva_col).
 
     Raises a ValueError if no suitable columns are found.
     """
@@ -61,6 +61,11 @@ def guess_columns(df: pd.DataFrame) -> Tuple[str, str]:
         for col, norm in normalized.items()
         if any(term in norm for term in ("kwh", "kw", "usage"))
     ]
+    kva_candidates = [
+        col
+        for col, norm in normalized.items()
+        if any(term in norm for term in ("kva", "demand"))
+    ]
     if not ts_candidates:
         raise ValueError(
             "Unable to infer timestamp column; please provide --timestamp-col"
@@ -69,7 +74,7 @@ def guess_columns(df: pd.DataFrame) -> Tuple[str, str]:
         raise ValueError(
             "Unable to infer usage column; please provide --usage-col"
         )
-    return ts_candidates[0], usage_candidates[0]
+    return ts_candidates[0], usage_candidates[0], kva_candidates[0] if kva_candidates else None
 
 
 def insert_meter_readings(
@@ -78,6 +83,7 @@ def insert_meter_readings(
     customer_id: int,
     timestamp_col: str | None = None,
     usage_col: str | None = None,
+    kva_col: str | None = None,
 ):
     """Read a CSV and insert its readings into the meter_reading table.
 
@@ -114,11 +120,12 @@ def insert_meter_readings(
                 f"Usage column '{usage_col}' not found in CSV. Available columns: {list(df.columns)}"
             )
         usage_col = matches[0]
-    # If either column is still unset, attempt to guess
-    if timestamp_col is None or usage_col is None:
-        auto_ts_col, auto_usage_col = guess_columns(df)
+    # If any column is still unset, attempt to guess
+    if timestamp_col is None or usage_col is None or kva_col is None:
+        auto_ts_col, auto_usage_col, auto_kva_col = guess_columns(df)
         timestamp_col = timestamp_col or auto_ts_col
         usage_col = usage_col or auto_usage_col
+        kva_col = kva_col or auto_kva_col
 
     # Convert timestamp column to datetime
     df[timestamp_col] = pd.to_datetime(df[timestamp_col], errors="coerce")
@@ -127,12 +134,20 @@ def insert_meter_readings(
     # Ensure usage column is numeric
     df[usage_col] = pd.to_numeric(df[usage_col], errors="coerce")
     df = df.dropna(subset=[usage_col])
+    
+    # Handle kVA column if present
+    if kva_col and kva_col in df.columns:
+        df[kva_col] = pd.to_numeric(df[kva_col], errors="coerce")
+        # Don't drop rows with missing kVA, just use None
+        kva_values = df[kva_col].tolist()
+    else:
+        kva_values = [None] * len(df)
 
     # Prepare values for insertion
     records = list(
         zip([
             customer_id
-        ] * len(df), df[timestamp_col].tolist(), df[usage_col].astype(float).tolist())
+        ] * len(df), df[timestamp_col].tolist(), df[usage_col].astype(float).tolist(), kva_values)
     )
     if not records:
         print("No valid meter readings found to insert.")
@@ -144,7 +159,7 @@ def insert_meter_readings(
         with conn:
             with conn.cursor() as cur:
                 cur.executemany(
-                    "INSERT INTO meter_reading (customer_id, timestamp, kwh_used) VALUES (%s, %s, %s)",
+                    "INSERT INTO meter_reading (customer_id, timestamp, kwh_used, kva_demand) VALUES (%s, %s, %s, %s)",
                     records,
                 )
         print(f"Inserted {len(records)} meter readings for customer_id={customer_id}.")
@@ -199,6 +214,11 @@ def main(argv: list[str] | None = None) -> None:
         dest="usage_col",
         help="Explicit name of the usage (kWh) column in the CSV",
     )
+    parser.add_argument(
+        "--kva-col",
+        dest="kva_col",
+        help="Explicit name of the kVA demand column in the CSV",
+    )
 
     args = parser.parse_args(argv)
     insert_meter_readings(
@@ -207,6 +227,7 @@ def main(argv: list[str] | None = None) -> None:
         customer_id=args.customer_id,
         timestamp_col=args.timestamp_col,
         usage_col=args.usage_col,
+        kva_col=args.kva_col,
     )
 
 

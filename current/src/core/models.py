@@ -66,6 +66,7 @@ class MeterReading(Base):
     customer_id = Column(Integer, ForeignKey("customer.id", ondelete="CASCADE"), nullable=False)
     timestamp = Column(DateTime, nullable=False)
     kwh_used = Column(Numeric(10,4), nullable=False)
+    kva_demand = Column(Numeric(10,4), nullable=True)  # kVA demand reading
 
     customer = relationship("Customer", back_populates="meter_readings")
 

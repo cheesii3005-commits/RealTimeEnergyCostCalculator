@@ -75,7 +75,8 @@ CREATE TABLE meter_reading (
     id SERIAL PRIMARY KEY,
     customer_id INT REFERENCES customer(id) ON DELETE CASCADE,
     timestamp TIMESTAMP NOT NULL,
-    kwh_used DECIMAL(10,4) NOT NULL
+    kwh_used DECIMAL(10,4) NOT NULL,
+    kva_demand DECIMAL(10,4) NULL
 );
 -- Indexes for fast queries on time-series
 CREATE INDEX ix_meter_readings_customer_ts ON meter_reading (customer_id, timestamp);

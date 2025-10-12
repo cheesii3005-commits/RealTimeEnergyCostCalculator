@@ -136,7 +136,7 @@
       "category": "usage_total",
       "unit": "c/kWh",
       "applies_to": ["usage_total"],
-      "rate_schedule": [{"value": 0.0394}],
+      "rate_schedule": [{"value": 0.394}],
       "loss_factor": 1.05960,
       "calculation": "total_usage * rate * loss_factor"
     },
