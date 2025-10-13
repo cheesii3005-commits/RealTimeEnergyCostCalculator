@@ -91,9 +91,10 @@ After extensive testing, review, and validation, we confirm:
 
 **Result:** Safe evaluation is approved for demo and production use, with no known bypasses or security vulnerabilities in formula evaluation.
 
-**Signed Off By:** Madara Hewa Duwage
+**Signed Off By:** 
 
 **Date:** 2025-10-13
+
 
 
 
