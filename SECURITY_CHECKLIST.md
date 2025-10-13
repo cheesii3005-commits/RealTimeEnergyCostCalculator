@@ -56,16 +56,18 @@
 - Integration tests fetch data from API (`/customers`, `/meter_readings`, `/formulas`, `/tariff_components`) and process it through the billing engine.
 - Charges, variables, and intermediate formula results are logged for auditing.
 - Optional POST to API verified for correctness.
-- **Update:** Manual inputs for network peak usage are overridden in automated tests to prevent blocking CI pipelines.
-
+- Manual inputs for network peak usage (`input()`) are overridden in automated tests using `monkeypatch` to prevent blocking CI pipelines.  
+- Integration test dates are aligned with seeded data (`2025-01-01` to `2025-01-31`) to ensure invoice calculations return valid results.  
+- Customer selection defaults to the demo customer (`Demo Customer`) or `id=1` if API is empty, making tests more robust.  
 
 **Integration Test Setup Note**  
 
 - Automated tests require at least one customer in the API.  
 - If `/customers` is empty, `test_energy_billing_integration` and `test_invoice_post_to_api` will fail.  
+
 - Solutions:
-  - Seed the API with a test customer before running tests.
-  - Or mock the API responses in CI to provide a dummy customer.  
+ - Seed the API with a test customer before running tests (`seed_revised.py`).  
+ - Or mock the API responses in CI to provide a dummy customer. 
 - This does **not affect safe_eval security or production code**.
 
 ---
@@ -90,4 +92,5 @@ After extensive testing, review, and validation, we confirm:
 **Result:** Safe evaluation is approved for demo and production use, with no known bypasses or security vulnerabilities in formula evaluation.
 
 **Signed Off By:** Madara Hewa Duwage
-**Date:** 2025-10-05
+**Date:** 2025-10-13
+
