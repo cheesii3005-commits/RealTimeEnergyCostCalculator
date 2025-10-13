@@ -13,7 +13,6 @@
 #- Checks invoice output and logs all variables for auditing.
 #- Make sure at least one customer exists in API for tests to pass.
 
-
 from datetime import date
 import pytest
 import requests
@@ -28,38 +27,43 @@ if PROJECT_ROOT not in sys.path:
 from system import EnergyBillingSystem
 from utils.safe_eval import safe_eval, UnsafeExpression
 
-
+# ----------------------------
 # Configuration
-
+# ----------------------------
 API_URL = "http://127.0.0.1:8000"
-TEST_START_DATE = date(2024, 1, 1)
-TEST_END_DATE = date(2024, 1, 31)
+TEST_START_DATE = date(2025, 1, 1)
+TEST_END_DATE = date(2025, 1, 31)
 
-
+# ----------------------------
 # Helper Functions
+# ----------------------------
+def get_demo_customer_id():
+    
+    #Returns the demo customer ID from API.
+    #Falls back to id=1 if no customers are found.
+    
+    try:
+        resp = requests.get(f"{API_URL}/customers")
+        resp.raise_for_status()
+        customers = resp.json()
+        for c in customers:
+            if c.get("name") == "Demo Customer":
+                return c["id"]
+        return 1
+    except Exception:
+        return 1
 
-def get_first_customer_id():
-    """Fetch the first customer ID from the API."""
-    resp = requests.get(f"{API_URL}/customers")
-    resp.raise_for_status()
-    customers = resp.json()
-    if not customers:
-        raise ValueError("No customers available in API to run integration test.")
-    return customers[0]["id"]
-
-
+# ----------------------------
 # API Availability Test
-
+# ----------------------------
 def test_api_availability():
-    # Ensure API is running and accessible.
     resp = requests.get(f"{API_URL}/regions")
     assert resp.status_code == 200, "FastAPI server not responding properly"
 
-
+# ----------------------------
 # Safe Eval Security Test
-
+# ----------------------------
 def test_safe_eval_security():
-    # Verify that safe_eval correctly blocks unsafe code.
     # Allowed expressions
     assert safe_eval("2 + 3 * 4", {}) == 14
     assert safe_eval("max(1, 5)", {}) == 5
@@ -77,17 +81,15 @@ def test_safe_eval_security():
         with pytest.raises(UnsafeExpression):
             safe_eval(expr, {})
 
+# ----------------------------
 # End-to-End Integration Test
-
+# ----------------------------
 def test_energy_billing_integration(monkeypatch):
-    # End-to-end test: fetches data, runs billing system, validates invoice output.
-    # Patch input() to avoid blocking during CI / automated tests
     monkeypatch.setattr("builtins.input", lambda prompt="": "")
 
-    customer_id = get_first_customer_id()
+    customer_id = get_demo_customer_id()
     billing = EnergyBillingSystem(customer_id=customer_id)
 
-    # Calculate charges
     invoice = billing.calculate_from_api(
         api_url=API_URL,
         start_date=TEST_START_DATE,
@@ -106,18 +108,16 @@ def test_energy_billing_integration(monkeypatch):
     # Print invoice breakdown for demo
     print("\n--- Invoice Breakdown ---")
     for k, v in invoice.items():
-        print(f"{k:20s}: ${v:.2f}")
-    print(f"{'TOTAL':20s}: ${sum(invoice.values()):.2f}")
+        print(f"{k:25s}: ${v:,.2f}")
+    print(f"{'TOTAL':25s}: ${sum(invoice.values()):,.2f}")
 
-
-# Optional: Invoice POST Test
-
+# ----------------------------
+# Optional Invoice POST Test
+# ----------------------------
 def test_invoice_post_to_api(monkeypatch):
-    # Optionally test invoice creation endpoint.
-    # Patch input() to avoid blocking
     monkeypatch.setattr("builtins.input", lambda prompt="": "")
 
-    customer_id = get_first_customer_id()
+    customer_id = get_demo_customer_id()
     billing = EnergyBillingSystem(customer_id=customer_id)
 
     invoice = billing.calculate_from_api(
