@@ -65,9 +65,9 @@
 - Automated tests require at least one customer in the API.  
 - If `/customers` is empty, `test_energy_billing_integration` and `test_invoice_post_to_api` will fail.  
 
-- Solutions:
- - Seed the API with a test customer before running tests (`seed_revised.py`).  
- - Or mock the API responses in CI to provide a dummy customer. 
+ **Solutions:**
+  - Seed the API with a test customer before running tests (`seed_revised.py`).  
+  - Or mock the API responses in CI to provide a dummy customer. 
 - This does **not affect safe_eval security or production code**.
 
 ---
@@ -93,4 +93,5 @@ After extensive testing, review, and validation, we confirm:
 
 **Signed Off By:** Madara Hewa Duwage
 **Date:** 2025-10-13
+
 
