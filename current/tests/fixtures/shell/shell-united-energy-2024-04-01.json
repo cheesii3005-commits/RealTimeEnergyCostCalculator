@@ -1,5 +1,4 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
   "provider": "Shell Energy",
   "tariff_code": "SHELL-UNE-COMPOSITE-2022",
   "version": "2022-07-01",
@@ -171,7 +170,7 @@
       "unit": "c/kWh",
       "applies_to": ["usage_shoulder"],
       "rate_schedule": [{"value": 27.46}],
-      "calculation": "usage_shoulder * rate",
+      "calculation": "shoulder_usage * rate",
       "season": {"from": "2022-11-01", "to": "2023-03-31"}
     },
     {
@@ -201,7 +200,7 @@
       "unit": "c/kWh",
       "applies_to": ["usage_shoulder"],
       "rate_schedule": [{"value": 27.99}],
-      "calculation": "usage_shoulder * rate"
+      "calculation": "shoulder_usage * rate"
     },
     {
       "id": "UNE_RETAIL_TOD9_OffPeak",
@@ -260,7 +259,7 @@
       "applies_to": ["demand"],
       "rate_schedule": [{"value": 40.83}],
       "rolling_window": {"months": 12, "interval_minutes": 30},
-      "calculation": "max_kw * rate",
+      "calculation": "max_kw * rate * days",
       "notes": "Published as cents per kW per day. Engine will convert to $/kW for billing period (convert_rate_value handles /day prorating)."
     },
     {
@@ -271,7 +270,7 @@
       "applies_to": ["demand"],
       "rate_schedule": [{"value": 50.09}],
       "rolling_window": {"months": 12, "interval_minutes": 30},
-      "calculation": "max_kw * rate"
+      "calculation": "max_kw * rate * days"
     },
     {
       "id": "UNE_DEMAND_TIME_OF_USE_MARKET_c_kW_day",
@@ -281,7 +280,7 @@
       "applies_to": ["demand"],
       "rate_schedule": [{"value": 61.93}],
       "rolling_window": {"months": 12, "interval_minutes": 30},
-      "calculation": "max_kw * rate",
+      "calculation": "max_kw * rate * days",
       "notes": "Minimum chargeable demand 1.5 kW (apply min_kW logic in engine if desired)."
     },
     {
@@ -292,7 +291,7 @@
       "applies_to": ["demand"],
       "rate_schedule": [{"value": 24.35}],
       "rolling_window": {"months": 12, "interval_minutes": 30},
-      "calculation": "max_kw * rate"
+      "calculation": "max_kw * rate * days"
     },
     {
       "id": "UNE_RETAIL_09_21_Peak",

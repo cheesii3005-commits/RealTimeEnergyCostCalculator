@@ -140,6 +140,164 @@ def resample_to_30min(df: pd.DataFrame, tz_name: str = "Australia/Melbourne") ->
     out = out.rename(columns={out.columns[0]: "period_start", out.columns[1]: "usage_kwh", out.columns[2]: "kva"})
     return out
 
+def resample_with_controlled(df_raw: pd.DataFrame, tz_name: str = "Australia/Melbourne",
+                             meter_col_hints=("meter", "channel", "meterno"),
+                             role_col_hints=("role", "meter_role"),
+                             controlled_keywords=("control", "controlled", "hot water", "hotwater", "cl", "controlled_load")) -> pd.DataFrame:
+    """
+    Resample incoming raw meter CSV DataFrame into 30-min buckets and attempt to extract
+    a separate 'usage_controlled' timeseries if the CSV contains dedicated controlled-load rows/columns.
+
+    Input df_raw: the original CSV DataFrame (timestamp column must be present, usage column will be detected).
+    Output: DataFrame with columns: period_start, usage_kwh, kva, usage_controlled
+    """
+
+    df = df_raw.copy()
+
+    # --- Detect datetime column (reuse small heuristic from harness)
+    dt_col = None
+    for c in df.columns:
+        low = c.lower()
+        if "readingdatetime" in low or "reading_date" in low or "readingdate" in low or low in ("timestamp", "datetime"):
+            dt_col = c
+            break
+        if "date" in low and "time" in low:
+            dt_col = c
+            break
+    if dt_col is None:
+        # fallback: try first column that parses as datetime
+        for c in df.columns:
+            try:
+                pd.to_datetime(df[c].iloc[0])
+                dt_col = c
+                break
+            except Exception:
+                continue
+    if dt_col is None:
+        raise AssertionError("Could not detect datetime column in meter CSV")
+
+    # --- Detect usage column (kWh) - same heuristics as harness
+    usage_col = None
+    for c in df.columns:
+        low = c.lower()
+        if "usage" in low and "kwh" in low:
+            usage_col = c
+            break
+        if ("e (" in low or low.startswith("e ")) and "kwh" in low:
+            usage_col = c
+            break
+        if "kwh" in low and ("usage" in low or low == "e" or low.startswith("e")):
+            usage_col = c
+            break
+    if usage_col is None:
+        # fallback: numeric heuristics
+        numeric_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+        for c in numeric_cols:
+            if df[c].abs().max() < 10000 and df[c].abs().mean() < 1000:
+                usage_col = c
+                break
+    if usage_col is None:
+        raise AssertionError("Could not detect usage kWh column in meter CSV")
+
+    # Standardize column names for resampling
+    df = df.rename(columns={dt_col: "timestamp", usage_col: "usage_kwh"})
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+
+    # standardize kva/kw if present
+    if "KVA" in df.columns:
+        df["kva"] = pd.to_numeric(df["KVA"], errors="coerce")
+    if "KW" in df.columns:
+        df["kw"] = pd.to_numeric(df["KW"], errors="coerce")
+
+    # --- Detect controlled-load column if present
+    controlled_col = None
+    for c in df.columns:
+        low = c.lower()
+        if "controlled" in low or "control" in low or "hot water" in low or "hotwater" in low or "cl" == low:
+            controlled_col = c
+            break
+    if controlled_col:
+        # rename to controlled usage column
+        df = df.rename(columns={controlled_col: "usage_controlled_raw"})
+        df["usage_controlled_raw"] = pd.to_numeric(df["usage_controlled_raw"], errors="coerce").fillna(0)
+    else:
+        # No dedicated column detected; we may have separate rows for controlled meter. Detect rows by meter/role hints.
+        meter_col = None
+        for hint in meter_col_hints:
+            for c in df.columns:
+                if c.lower() == hint:
+                    meter_col = c
+                    break
+            if meter_col:
+                break
+
+        role_col = None
+        for hint in role_col_hints:
+            for c in df.columns:
+                if c.lower() == hint:
+                    role_col = c
+                    break
+            if role_col:
+                break
+
+        # Build a mask of rows that look like controlled meter rows
+        controlled_mask = pd.Series(False, index=df.index)
+
+        if role_col:
+            # use 'role' column values
+            controlled_mask = df[role_col].astype(str).str.lower().fillna("").apply(
+                lambda v: any(kw in v for kw in controlled_keywords)
+            )
+        elif meter_col:
+            # try detect meter names containing keywords
+            controlled_mask = df[meter_col].astype(str).str.lower().fillna("").apply(
+                lambda v: any(kw in v for kw in controlled_keywords)
+            )
+        else:
+            # attempt heuristic from 'Meter' column name case-insensitive search
+            fallback_cols = [c for c in df.columns if "meter" in c.lower()]
+            if fallback_cols:
+                c0 = fallback_cols[0]
+                controlled_mask = df[c0].astype(str).str.lower().fillna("").apply(
+                    lambda v: any(kw in v for kw in controlled_keywords)
+                )
+            else:
+                # no hints - controlled not present
+                controlled_mask = pd.Series(False, index=df.index)
+
+        if controlled_mask.any():
+            # create a controlled usage raw column
+            df["usage_controlled_raw"] = 0.0
+            df.loc[controlled_mask, "usage_controlled_raw"] = pd.to_numeric(df.loc[controlled_mask, "usage_kwh"], errors="coerce").fillna(0)
+        else:
+            # no controlled data detected -> fill zeros
+            df["usage_controlled_raw"] = 0.0
+
+    # --- Prepare timezone handling and resample into 30-min bins (left label, left-closed)
+    tz = ZoneInfo(tz_name)
+    if df["timestamp"].dt.tz is None:
+        df["timestamp"] = df["timestamp"].dt.tz_localize(tz)
+    else:
+        df["timestamp"] = df["timestamp"].dt.tz_convert(tz)
+    df = df.set_index("timestamp").sort_index()
+
+    # create usage_30 and controlled_30 series
+    usage_30 = df["usage_kwh"].resample("30min", label="left", closed="left").sum(min_count=1).fillna(0)
+    controlled_30 = df["usage_controlled_raw"].resample("30min", label="left", closed="left").sum(min_count=1).fillna(0)
+    # kva handling (max per bucket)
+    if "kva" in df.columns:
+        kva_30 = df["kva"].resample("30min", label="left", closed="left").max().fillna(0)
+    else:
+        kva_30 = pd.Series(0.0, index=usage_30.index)
+
+    out = pd.concat([usage_30, kva_30, controlled_30], axis=1).reset_index()
+    out.columns = ["period_start", "usage_kwh", "kva", "usage_controlled"]
+    # ensure numeric
+    out["usage_kwh"] = out["usage_kwh"].astype(float)
+    out["usage_controlled"] = out["usage_controlled"].astype(float)
+    out["kva"] = out["kva"].astype(float)
+    return out
+
 
 # === Assign time band
 def assign_time_band(df_resampled: pd.DataFrame, tariff: dict) -> pd.DataFrame:
@@ -183,15 +341,47 @@ def assign_time_band(df_resampled: pd.DataFrame, tariff: dict) -> pd.DataFrame:
 # === compute applies values
 def compute_applies_values(df_assigned: pd.DataFrame) -> dict:
     out = {}
+    # total usage
     out["usage_total"] = float(df_assigned["usage_kwh"].sum())
+
+    # usage per time_band id (usage_{bandid})
     band_sums = df_assigned.groupby("time_band")["usage_kwh"].sum().to_dict()
     for k, v in band_sums.items():
         out[f"usage_{k}"] = float(v)
-    out["peak_usage"] = float(band_sums.get("peak", 0.0))
-    out["off_peak_usage"] = float(out["usage_total"] - out["peak_usage"])
+
+    # canonical aggregates: gather anything whose band id indicates peak/offpeak/shoulder
+    peak_sum = 0.0
+    offpeak_sum = 0.0
+    shoulder_sum = 0.0
+
+    for band_id, v in band_sums.items():
+        lower = band_id.lower()
+        if "peak" in lower:
+            peak_sum += float(v)
+        elif "shoulder" in lower or "should" in lower:
+            shoulder_sum += float(v)
+        elif "off" in lower or "offpeak" in lower or "off_peak" in lower:
+            offpeak_sum += float(v)
+        else:
+            # fallback: if band id is 'all' or unknown, treat as offpeak
+            if band_id.lower() in ("all", "offpeak_default", "offpeak", "off_peak"):
+                offpeak_sum += float(v)
+
+    # if explicit 'peak' band exists, ensure canonical uses it (avoids double counting)
+    canonical_peak = band_sums.get("peak", peak_sum)
+    canonical_off = band_sums.get("offpeak", offpeak_sum)
+    canonical_shoulder = band_sums.get("shoulder", shoulder_sum)
+
+    out["peak_usage"] = float(canonical_peak or 0.0)
+    out["off_peak_usage"] = float(canonical_off or (out["usage_total"] - out["peak_usage"]))
+    out["shoulder_usage"] = float(canonical_shoulder or shoulder_sum)
+
+    # network-prefixed aliases
     out["network_peak"] = float(band_sums.get("network_peak", out["peak_usage"]))
     out["network_offpeak"] = float(band_sums.get("network_offpeak", out["off_peak_usage"]))
+
     return out
+
 
 
 # === fallback support
@@ -309,6 +499,87 @@ def merge_variant_into_tariff(tariff: dict, variant_name: str) -> dict:
     tariff["components"] = merged
     return tariff
 
+def build_eval_variables(df_assigned: pd.DataFrame, period_start: date_class, period_end: date_class) -> dict:
+    """
+    Build canonical variables for safe_eval from a resampled+assigned df and period.
+    - df_assigned expected to have columns: period_start, usage_kwh, kva (optional), kw (optional), time_band
+    - returns dict of variables to inject into safe_eval
+    """
+    usage_vars = compute_applies_values(df_assigned)
+    days = (period_end - period_start).days + 1
+
+    # detect kw/kva availability and compute sensible defaults
+    kw_available = "kw" in df_assigned.columns and not df_assigned["kw"].isnull().all()
+    kva_available = "kva" in df_assigned.columns and not df_assigned["kva"].isnull().all()
+
+    max_kw = 0.0
+    max_kva = 0.0
+    if kw_available:
+        max_kw = float(df_assigned["kw"].max())
+    if kva_available:
+        max_kva = float(df_assigned["kva"].max())
+
+    # fallback: use kva as proxy for kw only if kw missing
+    if not kw_available and kva_available:
+        # *documented fallback* — this will be visible in debug output if used
+        max_kw = max_kw or max_kva
+
+    vars_out = {
+        # usage aggregates
+        "total_usage": usage_vars.get("usage_total", 0.0),
+        "peak_usage": usage_vars.get("peak_usage", 0.0),
+        "off_peak_usage": usage_vars.get("off_peak_usage", 0.0),
+        "shoulder_usage": usage_vars.get("shoulder_usage", 0.0),
+        "usage_controlled": usage_vars.get("usage_controlled", 0.0),
+        # band-specific aliases (already present in usage_vars as usage_<band>)
+        **{k: v for k, v in usage_vars.items() if k.startswith("usage_")},
+        # demand & capacity
+        "max_kw": float(max_kw),
+        "max_kva": float(max_kva),
+        "incentive_kva": float(max_kva),
+        # period context
+        "days": int(days),
+        "period_start": period_start.isoformat() if hasattr(period_start, "isoformat") else str(period_start),
+        "period_end": period_end.isoformat() if hasattr(period_end, "isoformat") else str(period_end),
+    }
+
+    aliases = {}
+
+    for k, v in list(vars_out.items()):
+        if k.startswith("usage_"):
+            band = k[len("usage_"):]
+            alt = f"{band}_usage"
+            # avoid overwriting an existing explicit value
+            if alt not in vars_out:
+                aliases[alt] = v
+
+    for k, v in list(vars_out.items()):
+        if k.endswith("_usage") and not k.startswith("usage_"):
+            band = k[:-len("_usage")]
+            alt = f"usage_{band}"
+            if alt not in vars_out:
+                aliases[alt] = v
+
+    if "off_peak_usage" in vars_out and "usage_offpeak" not in vars_out:
+        aliases["usage_offpeak"] = vars_out["off_peak_usage"]
+    if "usage_offpeak" in vars_out and "off_peak_usage" not in vars_out:
+        aliases["off_peak_usage"] = vars_out["usage_offpeak"]
+    # also allow usage_off_peak
+    if "off_peak_usage" in vars_out and "usage_off_peak" not in vars_out:
+        aliases["usage_off_peak"] = vars_out["off_peak_usage"]
+    if "usage_off_peak" in vars_out and "off_peak_usage" not in vars_out:
+        aliases["off_peak_usage"] = vars_out["usage_off_peak"]
+
+    if "network_peak" in vars_out and "usage_network_peak" not in vars_out:
+        aliases["usage_network_peak"] = vars_out["network_peak"]
+    if "usage_network_peak" in vars_out and "network_peak" not in vars_out:
+        aliases["network_peak"] = vars_out["usage_network_peak"]
+
+    # merge aliases into vars_out
+    for k, v in aliases.items():
+        vars_out[k] = v
+    return vars_out
+
 
 # === evaluate components
 def evaluate_components(tariff: dict, df_assigned: pd.DataFrame, period_start: date_class, period_end: date_class) -> Tuple[dict, dict]:
@@ -331,14 +602,7 @@ def evaluate_components(tariff: dict, df_assigned: pd.DataFrame, period_start: d
                 continue
 
         comp_applies = comp.get("applies_to", [])
-        variables = {
-            "total_usage": usage_vars.get("usage_total", 0.0),
-            "peak_usage": usage_vars.get("peak_usage", 0.0),
-            "off_peak_usage": usage_vars.get("off_peak_usage", 0.0),
-            "max_kva": float(df_assigned["kva"].max()) if "kva" in df_assigned.columns else 0.0,
-            "incentive_kva": float(df_assigned["kva"].max()) if "kva" in df_assigned.columns else 0.0,
-            "days": int(days),
-        }
+        variables = build_eval_variables(df_assigned, period_start, period_end)
 
         if "network_peak" in comp_applies:
             variables["peak_usage"] = usage_vars.get("network_peak", variables["peak_usage"])
@@ -576,7 +840,7 @@ def test_end_to_end_from_csv_matches_expected_components_and_log(fixture_paths):
     if "KW" in df_day.columns:
         df_day = df_day.rename(columns={"KW": "kw"})
 
-    resampled = resample_to_30min(df_day, tz_name=tariff_aug.get("time_zones", "Australia/Melbourne"))
+    resampled = resample_with_controlled(df_day, tz_name=tariff_aug.get("time_zones", "Australia/Melbourne"))   
     logger.info("Resampled buckets:")
     logger.info(resampled.to_string(index=False))
     _write_debug_csv(resampled, logdir / "resampled_2023-08-01.csv")

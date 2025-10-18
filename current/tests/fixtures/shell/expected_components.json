@@ -1,15 +1,12 @@
 {
-  "VIC_Peak": 118.18538755612158,
-  "VIC_Off_Peak": 59.6828343945216,
-  "LRECs": 17.008721443123203,
-  "VEECs": 24.3451957238784,
-  "SRECs": 14.875370476646403,
-  "AEMO_Market_Fee_Daily": 0.6935150831616,
-  "AEMO_Ancillary_Fee_UFE": 0.37844097177600006,
-  "AEMO_Market_Fee_30_Days": 0.021756,
-  "Meter_Charge": 6.575342465753424,
-  "LLVT2_Peak_Energy": 39.473408,
-  "LLVT2_Off_Peak_Energy": 20.185856,
-  "LLVT2_Peak_Demand": 38.87010322580645,
-  "LLVT2_Summer_Incentive_Demand": 0.0
+  "components": {
+    "UNE_Supply_Charge": 1.16,
+    "UNE_RETAIL_LVKW_Peak": 502.67,
+    "UNE_RETAIL_LVKW_OffPeak": 120.27,
+    "UNE_DEMAND_LVKW_c_kW_day": 52.03
+  },
+  "variant": "LVKW",
+  "tolerance": 0.5,
+  "require_present": true,
+  "assert_invoice_total": null
 }

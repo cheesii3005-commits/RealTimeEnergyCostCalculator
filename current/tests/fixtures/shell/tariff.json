@@ -1,0 +1,316 @@
+{
+  "provider": "Shell Energy",
+  "tariff_code": "SHELL-UNE-COMPOSITE-2022",
+  "version": "2022-07-01",
+  "effective_from": "2022-07-01",
+  "time_zones": "Australia/Melbourne",
+  "meta": {
+    "source_document": "Shell (United distribution area) published price list — small business lines (excerpted)",
+    "notes": "Composite canonical: base = Single Rate; variants implement published plans (TOU, TOD, demand products, controlled-load). Distributor/AEMO/environment lines are NOT included explicitly here (use fallback injection or distributor appendix if available).",
+    "schema_notes": "Units kept as published (c/kWh, c/day, c/kW/day). Demand units left as c/kW/day to preserve auditability; engine will prorate/convert for billing period at evaluation time.",
+    "variants": {
+      "SingleRate": {
+        "description": "Base single-rate small-business product (all-times retail)."
+      },
+      "SingleRate_Controlled": {
+        "description": "Single-rate with separate controlled load meter (hot water). Overrides add controlled-load component."
+      },
+      "TOU_5Day": {
+        "description": "Time of Use (5 days): Peak 07:00-23:00 Mon-Fri.",
+        "time_bands": [
+          { "id": "peak_07_23_5d", "label": "Peak 07:00-23:00 Mon-Fri", "days": ["mon","tue","wed","thu","fri"], "times": [{"from":"07:00","to":"23:00"}] },
+          { "id": "offpeak_default", "label": "Offpeak", "days": ["all"], "times": [{"from":"00:00","to":"07:00"}, {"from":"23:00","to":"23:59"}] }
+        ]
+      },
+      "TOU_7Day": {
+        "description": "Time of Use (7 days): Peak 07:00-23:00 daily.",
+        "time_bands": [
+          { "id": "peak_07_23_7d", "label": "Peak 07:00-23:00 daily", "days": ["mon","tue","wed","thu","fri","sat","sun"], "times": [{"from":"07:00","to":"23:00"}] },
+          { "id": "offpeak_default", "label": "Offpeak", "days": ["all"], "times": [{"from":"00:00","to":"07:00"}, {"from":"23:00","to":"23:59"}] }
+        ]
+      },
+      "TOD": {
+        "description": "Time of Day (TOD): Peak 15:00-23:00 weekdays; shoulder 07:00-15:00 weekdays; summer season application noted.",
+        "time_bands": [
+          { "id":"peak_15_23_wd", "label":"Peak 15:00-23:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"15:00","to":"23:00"}] },
+          { "id":"shoulder_07_15_wd", "label":"Shoulder 07:00-15:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"07:00","to":"15:00"}] },
+          { "id":"offpeak_default", "label":"Offpeak", "days":["all"], "times":[{"from":"00:00","to":"07:00"}, {"from":"23:00","to":"23:59"}] }
+        ]
+      },
+      "TOD9": {
+        "description": "Time of Day (TOD9): Peak 15:00-21:00 weekdays; shoulder 07:00-15:00.",
+        "time_bands": [
+          { "id":"peak_15_21_wd", "label":"Peak 15:00-21:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"15:00","to":"21:00"}] },
+          { "id":"shoulder_07_15_wd", "label":"Shoulder 07:00-15:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"07:00","to":"15:00"}] },
+          { "id":"offpeak_default", "label":"Offpeak", "days":["all"], "times":[{"from":"00:00","to":"07:00"}, {"from":"21:00","to":"23:59"}] }
+        ]
+      },
+      "TOU_Demand": {
+        "description": "TOU product with demand charges (c/kW/day) — peak windows per publication.",
+        "time_bands": [
+          { "id":"peak_07_23_wd", "label":"Peak 07:00-23:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"07:00","to":"23:00"}] }
+        ]
+      },
+      "LVKW": {
+        "description": "LVKW product: peak 07:00-19:00",
+        "time_bands": [
+          { "id":"peak_07_19_wd", "label":"Peak 07:00-19:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"07:00","to":"19:00"}] }
+        ]
+      },
+      "TOU_9to21": {
+        "description": "Product with peak 09:00-21:00 workdays",
+        "time_bands": [
+          { "id":"peak_09_21_wd", "label":"Peak 09:00-21:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"09:00","to":"21:00"}] }
+        ]
+      },
+      "TOU_Demand_MonthlyWindow": {
+        "description": "Demand product with monthly measurement window (10:00-18:00 working weekdays)",
+        "time_bands": [
+          { "id":"demand_window_10_18_wd", "label":"Demand measurement 10:00-18:00 Mon-Fri", "days":["mon","tue","wed","thu","fri"], "times":[{"from":"10:00","to":"18:00"}] }
+        ]
+      }
+    }
+  },
+  "time_bands": [
+    { "id": "all", "label": "All times", "days": ["all"], "times": [ { "from": "00:00", "to": "23:59" } ] },
+    { "id": "peak_07_23_5d", "label": "Peak 07:00-23:00 Mon-Fri", "days": ["mon","tue","wed","thu","fri"], "times": [{"from":"07:00","to":"23:00"}] },
+    { "id": "peak_07_23_7d", "label": "Peak 07:00-23:00 Daily", "days": ["mon","tue","wed","thu","fri","sat","sun"], "times": [{"from":"07:00","to":"23:00"}] },
+    { "id":"peak_15_23_wd","label":"Peak 15:00-23:00 Mon-Fri","days":["mon","tue","wed","thu","fri"],"times":[{"from":"15:00","to":"23:00"}]},
+    { "id":"peak_15_21_wd","label":"Peak 15:00-21:00 Mon-Fri","days":["mon","tue","wed","thu","fri"],"times":[{"from":"15:00","to":"21:00"}]},
+    { "id":"peak_07_19_wd","label":"Peak 07:00-19:00 Mon-Fri","days":["mon","tue","wed","thu","fri"],"times":[{"from":"07:00","to":"19:00"}]},
+    { "id":"peak_09_21_wd","label":"Peak 09:00-21:00 Mon-Fri","days":["mon","tue","wed","thu","fri"],"times":[{"from":"09:00","to":"21:00"}]},
+    { "id":"shoulder_07_15_wd","label":"Shoulder 07:00-15:00 Mon-Fri","days":["mon","tue","wed","thu","fri"],"times":[{"from":"07:00","to":"15:00"}]},
+    { "id":"offpeak_default","label":"All other times (offpeak)","days":["all"],"times":[{"from":"00:00","to":"07:00"},{"from":"23:00","to":"23:59"},{"from":"21:00","to":"23:59"}]},
+    { "id":"demand_window_10_18_wd","label":"Demand window 10:00-18:00 Mon-Fri","days":["mon","tue","wed","thu","fri"],"times":[{"from":"10:00","to":"18:00"}]}
+  ],
+  "components": [
+    {
+      "id": "UNE_Supply_Charge",
+      "label": "Supply charge (published base single rate)",
+      "category": "fixed",
+      "unit": "c/day",
+      "applies_to": ["fixed"],
+      "rate_schedule": [{"value": 115.58}],
+      "calculation": "rate * days",
+      "notes": "Base supply value used for SingleRate product; many variants override supply as published."
+    },
+    {
+      "id": "UNE_Retail_AllTimes",
+      "label": "Retail energy - all times (Single Rate)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_total"],
+      "rate_schedule": [{"value": 23.88}],
+      "calculation": "total_usage * rate"
+    },
+    {
+      "id": "UNE_Controlled_Load",
+      "label": "Controlled load (dedicated circuit) - retail",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_controlled"],
+      "rate_schedule": [{"value": 17.58}],
+      "calculation": "usage_controlled * rate",
+      "notes": "Apply only when meter data / contract indicates a dedicated controlled circuit meter."
+    },
+    {
+      "id": "UNE_RETAIL_TOU_5DAY_Peak",
+      "label": "Retail TOU (5-day) - peak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 32.76}],
+      "calculation": "peak_usage * rate",
+      "notes": "Peak 07:00-23:00 Mon-Fri"
+    },
+    {
+      "id": "UNE_RETAIL_TOU_5DAY_OffPeak",
+      "label": "Retail TOU (5-day) - offpeak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 15.16}],
+      "calculation": "off_peak_usage * rate",
+      "notes": "Offpeak for TOU 5-day"
+    },
+    {
+      "id": "UNE_RETAIL_TOU_7DAY_Peak",
+      "label": "Retail TOU (7-day) - peak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 28.06}],
+      "calculation": "peak_usage * rate",
+      "notes": "Peak 07:00-23:00 daily"
+    },
+    {
+      "id": "UNE_RETAIL_TOU_7DAY_OffPeak",
+      "label": "Retail TOU (7-day) - offpeak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 13.57}],
+      "calculation": "off_peak_usage * rate"
+    },
+    {
+      "id": "UNE_RETAIL_TOD_Peak",
+      "label": "Retail TOD - peak (15:00-23:00 weekdays)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 38.31}],
+      "calculation": "peak_usage * rate",
+      "season": {"from": "2022-11-01", "to": "2023-03-31"},
+      "notes": "Published identical peak/shoulder/offpeak for summer & non-summer in excerpt; season included for clarity."
+    },
+    {
+      "id": "UNE_RETAIL_TOD_Shoulder",
+      "label": "Retail TOD - shoulder (07:00-15:00 weekdays)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_shoulder"],
+      "rate_schedule": [{"value": 27.46}],
+      "calculation": "usage_shoulder * rate",
+      "season": {"from": "2022-11-01", "to": "2023-03-31"}
+    },
+    {
+      "id": "UNE_RETAIL_TOD_OffPeak",
+      "label": "Retail TOD - offpeak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 17.36}],
+      "calculation": "off_peak_usage * rate",
+      "season": {"from": "2022-11-01", "to": "2023-03-31"}
+    },
+    {
+      "id": "UNE_RETAIL_TOD9_Peak",
+      "label": "Retail TOD9 - peak (15:00-21:00 weekdays)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 39.46}],
+      "calculation": "peak_usage * rate",
+      "notes": "TOD9 peak value"
+    },
+    {
+      "id": "UNE_RETAIL_TOD9_Shoulder",
+      "label": "Retail TOD9 - shoulder",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_shoulder"],
+      "rate_schedule": [{"value": 27.99}],
+      "calculation": "usage_shoulder * rate"
+    },
+    {
+      "id": "UNE_RETAIL_TOD9_OffPeak",
+      "label": "Retail TOD9 - offpeak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 16.64}],
+      "calculation": "off_peak_usage * rate"
+    },
+    {
+      "id": "UNE_RETAIL_TOU_Peak",
+      "label": "Retail TOU (TOU product) - peak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 30.17}],
+      "calculation": "peak_usage * rate",
+      "season": {"from": "2022-11-01", "to": "2023-03-31"},
+      "notes": "TOU published same for summer/non-summer in excerpt; included season markers."
+    },
+    {
+      "id": "UNE_RETAIL_TOU_OffPeak",
+      "label": "Retail TOU (TOU product) - offpeak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 16.22}],
+      "calculation": "off_peak_usage * rate",
+      "season": {"from": "2022-11-01", "to": "2023-03-31"}
+    },
+    {
+      "id": "UNE_RETAIL_LVKW_Peak",
+      "label": "Retail LVKW - peak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 30.26}],
+      "calculation": "peak_usage * rate",
+      "notes": "LVKW variant (07:00-19:00)"
+    },
+    {
+      "id": "UNE_RETAIL_LVKW_OffPeak",
+      "label": "Retail LVKW - offpeak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 15.30}],
+      "calculation": "off_peak_usage * rate"
+    },
+    {
+      "id": "UNE_DEMAND_TOU_c_kW_day",
+      "label": "Demand (TOU) - published c/kW/day",
+      "category": "demand",
+      "unit": "c/kW/day",
+      "applies_to": ["demand"],
+      "rate_schedule": [{"value": 40.83}],
+      "rolling_window": {"months": 12, "interval_minutes": 30},
+      "calculation": "max_kw * rate",
+      "notes": "Published as cents per kW per day. Engine will convert to $/kW for billing period (convert_rate_value handles /day prorating)."
+    },
+    {
+      "id": "UNE_DEMAND_LVKW_c_kW_day",
+      "label": "Demand (LVKW) - published c/kW/day",
+      "category": "demand",
+      "unit": "c/kW/day",
+      "applies_to": ["demand"],
+      "rate_schedule": [{"value": 50.09}],
+      "rolling_window": {"months": 12, "interval_minutes": 30},
+      "calculation": "max_kw * rate"
+    },
+    {
+      "id": "UNE_DEMAND_TIME_OF_USE_MARKET_c_kW_day",
+      "label": "Demand - Time of Use Demand product (published c/kW/day)",
+      "category": "demand",
+      "unit": "c/kW/day",
+      "applies_to": ["demand"],
+      "rate_schedule": [{"value": 61.93}],
+      "rolling_window": {"months": 12, "interval_minutes": 30},
+      "calculation": "max_kw * rate",
+      "notes": "Minimum chargeable demand 1.5 kW (apply min_kW logic in engine if desired)."
+    },
+    {
+      "id": "UNE_DEMAND_TIME_OF_USE_NONSUMMER_c_kW_day",
+      "label": "Demand - non-summer published c/kW/day",
+      "category": "demand",
+      "unit": "c/kW/day",
+      "applies_to": ["demand"],
+      "rate_schedule": [{"value": 24.35}],
+      "rolling_window": {"months": 12, "interval_minutes": 30},
+      "calculation": "max_kw * rate"
+    },
+    {
+      "id": "UNE_RETAIL_09_21_Peak",
+      "label": "Retail 09:00-21:00 workdays peak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 29.94}],
+      "calculation": "peak_usage * rate",
+      "notes": "09:00-21:00 workdays product"
+    },
+    {
+      "id": "UNE_RETAIL_09_21_OffPeak",
+      "label": "Retail 09:00-21:00 offpeak",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 17.25}],
+      "calculation": "off_peak_usage * rate"
+    }
+  ]
+}
