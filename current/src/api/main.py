@@ -18,6 +18,47 @@ from core.services.calc import calculate_bill, upsert_calc_run
 from core.services.checksum import compute_checksum
 from core.models import CalcRun, TariffVersion
 
+import ast
+
+FORBIDDEN_NODE_TYPES = (
+    ast.Attribute, ast.Subscript, ast.Lambda, ast.ListComp, ast.SetComp,
+    ast.DictComp, ast.GeneratorExp, ast.Import, ast.ImportFrom, ast.Global,
+    ast.Nonlocal
+)
+
+ALLOWED_CALL_FUNC = (ast.Name,)  # only simple function names, no attribute calls
+
+# minimal safe AST validation function
+# used instead of core.safe_eval for quick validation 
+def validate_calculation_ast(expr: str) -> Optional[str]:
+    """
+    Return None if ok, else error message string.
+    This parses expression in mode='eval' and rejects:
+      - explicitly forbidden AST node types,
+      - function calls where func is not a plain name (avoid math.sin as attribute),
+      - names with leading '__' (dunder).
+    """
+    if not isinstance(expr, str):
+        return "calculation must be a string"
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as e:
+        return f"syntax error: {e.msg}"
+
+    for node in ast.walk(tree):
+        if isinstance(node, FORBIDDEN_NODE_TYPES):
+            return f"forbidden construct in calculation: {node.__class__.__name__}"
+        if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name):
+                return "only simple function calls allowed (no attribute calls)"
+            # optionally disallow dunder function names
+            if node.func.id.startswith("__"):
+                return "dunder function calls forbidden"
+        if isinstance(node, ast.Name):
+            if node.id.startswith("__"):
+                return "dunder names forbidden"
+    return None
+
 # Set up logging
 logging.basicConfig(
     level=logging.DEBUG,
@@ -131,6 +172,11 @@ def validate_tariff(tariff: Dict[str, Any]):
                 rs = comp.get("rate_schedule")
                 if not isinstance(rs, list) or len(rs) == 0:
                     add_error(f"components[{idx}].rate_schedule must be a non-empty array")
+                calc_expr = comp.get("calculation")
+                if isinstance(calc_expr, str) and calc_expr.strip():
+                    expr_err = validate_calculation_ast(calc_expr)
+                    if expr_err:
+                        add_error(f"components[{idx}].calculation invalid: {expr_err}")
     except Exception:
         pass
 

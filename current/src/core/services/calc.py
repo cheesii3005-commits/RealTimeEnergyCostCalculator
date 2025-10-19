@@ -29,7 +29,9 @@ Usage variables available for expressions:
 
 The engine persists a summary in calc_runs table via upsert_calc_run.
 """
-
+from core.safe_eval import safe_eval as safe_eval_core, UnsafeExpression as UnsafeExpr
+from decimal import Decimal
+import numbers
 from datetime import datetime, date, timezone, timedelta
 import math
 import ast
@@ -54,13 +56,106 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+def _to_number(val):
+    """Convert Decimal or SQLAlchemy numeric to float, or return numeric as-is.
+       Raises ValueError if non-numeric (defense-in-depth)."""
+    if val is None:
+        return 0.0
+    if isinstance(val, Decimal):
+        return float(val)
+    if isinstance(val, numbers.Number) and not isinstance(val, bool):
+        return float(val)
+    # attempt safe cast
+    try:
+        return float(val)
+    except Exception:
+        raise ValueError(f"Non-numeric value passed to evaluator: {type(val).__name__}")
 
-def _safe_eval(expr: str, variables: Dict[str, Any]) -> float:
+def _build_expr_variables(base_vars: dict) -> dict:
+    """
+    Build the final variables dict passed to safe_eval.
+    Adds common aliases (usage_peak, usage_peak etc) so tariff authors may use either name.
+    Ensures all values are plain floats (safe_eval expects numeric primitives).
+    """
+    v_clean = {}
+    # canonical names we expose
+    allowed_keys = [
+        "total_usage", "peak_usage", "off_peak_usage", "shoulder_usage",
+        "max_kva", "incentive_kva", "rate", "loss_factor", "days",
+        "billing_period_start", "billing_period_end"
+    ]
+
+    # include any usage_{band} keys from base_vars as-is (e.g. usage_peak, usage_offpeak)
+    for k, val in base_vars.items():
+        # convert decimals/numerics
+        try:
+            v_clean[k] = _to_number(val) if (k not in ("billing_period_start", "billing_period_end")) else val
+        except Exception:
+            # fallback: set to 0.0 and continue, but log
+            logger.warning("Non-numeric variable %s=%s; coercing to 0.0", k, val)
+            v_clean[k] = 0.0
+
+    # Provide canonical alias names both forms so expressions are forgiving:
+    # e.g. 'usage_peak' and 'peak_usage' both present; 'off_peak_usage' and 'offpeak' variants too.
+    aliases = {
+        "usage_total": "total_usage",
+        "usage_peak": "peak_usage",
+        "usage_offpeak": "off_peak_usage",
+        "usage_off_peak": "off_peak_usage",
+        "usage_shoulder": "shoulder_usage",
+        "shoulder_usage": "shoulder_usage",
+        "network_peak": "network_peak_usage",
+        "network_offpeak": "network_off_peak_usage",
+        "network_off_peak": "network_off_peak_usage",
+    }
+    for alias, target in aliases.items():
+        # only create alias if target exists in v_clean
+        if target in v_clean and alias not in v_clean:
+            v_clean[alias] = v_clean[target]
+
+    # also ensure short names (peak/offpeak) exist:
+    if "peak_usage" in v_clean and "peak" not in v_clean:
+        v_clean["peak"] = v_clean["peak_usage"]
+    if "off_peak_usage" in v_clean and "offpeak" not in v_clean:
+        v_clean["offpeak"] = v_clean["off_peak_usage"]
+    if "shoulder_usage" in v_clean and "shoulder" not in v_clean:
+        v_clean["shoulder"] = v_clean["shoulder_usage"]
+
+    return v_clean
+
+def _evaluate_expression(expr: str, variables: dict, comp_id: str, functions: dict = None):
+    """Wrapper around core.safe_eval to catch UnsafeExpression and other runtime errors."""
+    try:
+        # call core.safe_eval; it will raise UnsafeExpression on malicious constructs
+        result = safe_eval_core(expr, variables, functions=functions)
+        # numeric guard
+        if isinstance(result, bool):
+            # comparisons allowed, but we expect arithmetic to be numeric
+            # convert bool to numeric (True->1, False->0) OR raise; here convert to 1/0
+            result = 1.0 if result else 0.0
+        if not isinstance(result, (int, float)):
+            raise UnsafeExpr("expression did not yield numeric result")
+        if abs(result) > 1e13:
+            raise UnsafeExpr("expression result magnitude suspiciously large")
+        return float(result), None
+    except UnsafeExpr as e:
+        logger.warning("Unsafe expression in component %s: %s", comp_id, str(e))
+        return 0.0, {"error": str(e), "kind": "unsafe"}
+    except Exception as e:
+        logger.exception("Error evaluating expression for component %s", comp_id)
+        return 0.0, {"error": str(e), "kind": "error"}
+
+
+# this function has been archived, currently using core.safe_eval; kept for reference
+def old_safe_eval(expr: str, variables: Dict[str, Any]) -> float:
     """Safely evaluate an arithmetic expression using whitelisted functions.
 
     Only allows basic arithmetic operations, comparison, boolean operators,
     names corresponding to variables in `variables`, and functions from math,
     min, max, and round.
+
+    Archived in favor of core.safe_eval; kept for reference.
+    Changed name to old_safe_eval for clarity.
     """
     # Prepare allowed names
     allowed_funcs: Dict[str, Callable] = {
@@ -272,7 +367,8 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     ).scalars().all()
 
     # Compute days in period (inclusive of start date but not end date)
-    days = max(1, (end.date() - start.date()).days)
+    # changes: added 1 for inclusive counting of days
+    days = max(1, (end.date() - start.date()).days + 1)
 
     # Aggregate usage (kWh) by band and track kVA demand
     total_usage: float = 0.0
@@ -395,7 +491,17 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         if not expr:
             continue
         try:
-            cost = _safe_eval(expr, vars_for_expr)
+            # build sanitized variables for eval:
+            vars_for_expr_sanitized = _build_expr_variables(vars_for_expr)
+
+            # optional: pick allowed function whitelist (None uses safe_eval default)
+            value, err = _evaluate_expression(expr, vars_for_expr_sanitized, comp_id)
+
+            # If error occurred you may want to record debug info; engine decides to continue.
+            if err:
+                # record debug but continue
+                logger.info("Component %s evaluation error: %s", comp_id, err)
+            cost = value
         except Exception:
             # If expression fails, skip this component
             continue
@@ -439,11 +545,20 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         # If units_used is None, skip
         if units_used is None:
             continue
-        breakdown[comp_id] = {
-            'units_used': round(units_used, 4) if isinstance(units_used, float) else int(units_used),
-            'unit_label': unit_label,
-            'cost': round(cost_float, 4)
-        }
+
+        if err:
+            breakdown[comp_id] = {
+                'units_used': round(units_used, 4) if isinstance(units_used, float) else int(units_used),
+                'unit_label': unit_label,
+                'cost': round(cost_float, 4),
+                'error': err
+            }
+        else:
+            breakdown[comp_id] = {
+                'units_used': round(units_used, 4) if isinstance(units_used, float) else int(units_used),
+                'unit_label': unit_label,
+                'cost': round(cost_float, 4)
+            }
         total_cost += cost_float
 
     return {
