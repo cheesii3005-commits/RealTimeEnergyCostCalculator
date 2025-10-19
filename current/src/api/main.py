@@ -4,95 +4,33 @@ from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
 
+from sqlalchemy.orm import Session
+import sys, os
 import json
 import logging
-import os
-import sys
 
-from fastapi import FastAPI, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
-from typing import List, Dict, Optional
-from datetime import datetime, date
-from decimal import Decimal
-import uvicorn 
-
-# Import models and schemas
-import db_models
-from db_models import (
-    Region, Customer, MeterReading, TariffCategory, TariffComponent,
-    TariffApplicability, CostCalculation, MarketOpFee,
-    MeterCharge, Invoice, InvoiceBreakdown
-)
-from schemas import (
-    # GET SCHEMAS
-    RegionSchema, CustomerSchema, MeterReadingSchema, TariffCategorySchema,
-    TariffApplicabilitySchema, CostCalculationSchema,
-    MarketOpFeeSchema, MeterChargeSchema, InvoiceSchema, InvoiceBreakdownSchema, 
-    TariffComponentWithCategorySchema, CustomerInvoiceDetailSchema,     
-    # POST SCHEMAS
-    InvoiceCreate, InvoiceBreakdownCreate
-)
-
-# Optional deps used by specific endpoints below
-
-
-# Optional deps used by specific endpoints
-try:
-    from jsonschema import Draft7Validator
-except ImportError:
-    Draft7Validator = None  # /validate will error gracefully if missing
-
-# ---- Flexible imports so this file works in both layouts ----
-# DB session
-try:
-    from core.database import get_db, engine  # type: ignore
-except Exception:
-    from database import get_db, engine  # type: ignore
+from typing import Dict, Any, List
+from jsonschema import Draft7Validator
+sys.path.append(os.path.abspath(os.path.join(__file__, "..", "..")))
 
 from core.database import get_db
 from core.services.calc import calculate_bill, upsert_calc_run
 from core.services.checksum import compute_checksum
 from core.models import CalcRun, TariffVersion
 
-# Pydantic schemas (if present)
-# ---- Schemas (if present) ----
-try:
-    from schemas import (
-        RegionSchema, CustomerSchema, MeterReadingSchema, TariffCategorySchema,
-        TariffApplicabilitySchema, CostCalculationSchema,
-        MarketOpFeeSchema, MeterChargeSchema, InvoiceSchema, InvoiceBreakdownSchema,
-        TariffComponentWithCategorySchema, UnitDefinitionSchema, FormulaSchema,
-        InvoiceCreate, CustomerCreateSchema
-    )
-except Exception:
-    # Schemas may not exist in calc-only service; endpoints that need them
-    # will still work without response_model typing.
-    RegionSchema = CustomerSchema = MeterReadingSchema = TariffCategorySchema = None
-    TariffApplicabilitySchema = CostCalculationSchema = None
-    MarketOpFeeSchema = MeterChargeSchema = InvoiceSchema = InvoiceBreakdownSchema = None
-    TariffComponentWithCategorySchema = UnitDefinitionSchema = FormulaSchema = None
-    InvoiceCreate = CustomerCreateSchema = None
-
-# Calculator services (core-style project)
-try:
-    from core.services.calc import calculate_bill, upsert_calc_run  # type: ignore
-    from core.services.checksum import compute_checksum  # type: ignore
-except Exception:
-    calculate_bill = upsert_calc_run = compute_checksum = None  # endpoints guard on this
-
-# ----- Logging -----
+# Set up logging
 logging.basicConfig(
     level=logging.DEBUG,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=[logging.FileHandler("api_debug.log"), logging.StreamHandler()],
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('api_debug.log'),
+        logging.StreamHandler()
+    ]
 )
 logger = logging.getLogger(__name__)
 
-# ----- App -----
-app = FastAPI(title="Energy Cost Calculator API")
 
-# ====== Calculator + Validation (from dev) ======
-from pydantic import BaseModel
+app = FastAPI(title="Calculator API")
 
 # Add CORS middleware
 app.add_middleware(
@@ -125,39 +63,30 @@ async def upload_tariff_options():
 
 @app.post("/calculate")
 def calculate_and_store(req: CalcStoreRequest, db: Session = Depends(get_db)):
-    if not (calculate_bill and upsert_calc_run and compute_checksum):
-        raise HTTPException(status_code=500, detail="Calculation services not available")
-
-    logger.info(
-        "API: Calculate request - customer=%s tariff=%s period=%s..%s force=%s",
-        req.customer_id, req.tariff_version_id, req.start, req.end, req.force,
-    )
-
+    logger.info(f"API: Calculate request received - customer: {req.customer_id}, tariff: {req.tariff_version_id}, period: {req.start} to {req.end}, force: {req.force}")
+    
+    # Compute checksum to avoid unnecessary recomputation
     checksum = compute_checksum(db, req.customer_id, req.tariff_version_id, req.start, req.end)
-    logger.info("API: Computed checksum: %s", checksum)
-
+    logger.info(f"API: Computed checksum: {checksum}")
+    
     result = calculate_bill(db, req.customer_id, req.tariff_version_id, req.start, req.end)
-    logger.info("API: Calculation result - total_cost: %s", result.get("total_cost", "N/A"))
-
-    run_id = upsert_calc_run(
-        db, req.customer_id, req.tariff_version_id, req.start, req.end, checksum, result, req.force
-    )
-    logger.info("API: Stored calc_run_id: %s", run_id)
-
+    logger.info(f"API: Calculation result - total_cost: {result.get('total_cost', 'N/A')}")
+    
+    run_id = upsert_calc_run(db, req.customer_id, req.tariff_version_id, req.start, req.end, checksum, result, req.force)
+    logger.info(f"API: Stored calc_run_id: {run_id}")
+    
     return {"calc_run_id": run_id, **result}
 
 
+# Tariff validation endpoint
 @app.post("/validate")
 def validate_tariff(tariff: Dict[str, Any]):
-    # JSON Schema (Draft-07) validation + a few semantic checks
-    if Draft7Validator is None:
-        raise HTTPException(status_code=500, detail="jsonschema not installed")
-
+    schema_paths: List[str] = []
+    # Resolve repository root relative to this file
     repo_root = os.path.abspath(os.path.join(__file__, "..", "..", "..", ".."))
-    schema_paths = [
-        os.path.join(repo_root, "docker", "tariff_schema.json"),
-        os.path.join(repo_root, "current", "docs", "tariff_schema.json"),
-    ]
+    schema_paths.append(os.path.join(repo_root, "docker", "tariff_schema.json"))
+    # Fallback to current/docs if present
+    schema_paths.append(os.path.join(repo_root, "current", "docs", "tariff_schema.json"))
 
     schema = None
     last_err = None
@@ -168,19 +97,19 @@ def validate_tariff(tariff: Dict[str, Any]):
                 break
         except Exception as e:
             last_err = e
+
     if schema is None:
         raise HTTPException(status_code=500, detail=f"Tariff schema not found. Last error: {last_err}")
 
+    # JSON Schema validation (Draft-07)
     validator = Draft7Validator(schema)
-    errors: List[str] = [
-        f"{e.message} (at {'/'.join([str(p) for p in e.path])})" for e in validator.iter_errors(tariff)
-    ]
+    errors: List[str] = [f"{e.message} (at {'/'.join([str(p) for p in e.path])})" for e in validator.iter_errors(tariff)]
 
-    # Semantic validations
+    # Additional semantic validations beyond schema
     def add_error(msg: str) -> None:
         errors.append(msg)
 
-    # Duplicate time_bands ids
+    # Unique time_bands ids
     try:
         time_bands = tariff.get("time_bands", []) or []
         band_ids = [b.get("id") for b in time_bands if isinstance(b, dict)]
@@ -190,7 +119,7 @@ def validate_tariff(tariff: Dict[str, Any]):
     except Exception:
         pass
 
-    # Duplicate component ids + non-empty rate_schedule
+    # Unique components ids and non-empty rate_schedule
     try:
         components = tariff.get("components", []) or []
         comp_ids = [c.get("id") for c in components if isinstance(c, dict)]
@@ -205,7 +134,7 @@ def validate_tariff(tariff: Dict[str, Any]):
     except Exception:
         pass
 
-    # Each time interval must satisfy from <= to
+    # Validate times ordering 'from' <= 'to' in each time band interval
     try:
         for b_idx, band in enumerate(tariff.get("time_bands", []) or []):
             if not isinstance(band, dict):
@@ -215,8 +144,9 @@ def validate_tariff(tariff: Dict[str, Any]):
                     continue
                 frm = t.get("from")
                 to = t.get("to")
-                if isinstance(frm, str) and isinstance(to, str) and frm > to:
-                    add_error(f"time_bands[{b_idx}].times[{t_idx}]: 'from' must be <= 'to'")
+                if isinstance(frm, str) and isinstance(to, str):
+                    if frm > to:
+                        add_error(f"time_bands[{b_idx}].times[{t_idx}]: 'from' must be <= 'to'")
     except Exception:
         pass
 

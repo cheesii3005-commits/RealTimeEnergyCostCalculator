@@ -71,10 +71,12 @@ def guess_columns(df: pd.DataFrame) -> Tuple[str, str, str]:
             "Unable to infer timestamp column; please provide --timestamp-col"
         )
     if not usage_candidates:
-        raise ValueError(
-            "Unable to infer usage column; please provide --usage-col"
-        )
-    return ts_candidates[0], usage_candidates[0], kva_candidates[0] if kva_candidates else None
+        raise ValueError("Unable to infer usage column; please provide --usage-col")
+    return (
+        ts_candidates[0],
+        usage_candidates[0],
+        kva_candidates[0] if kva_candidates else None,
+    )
 
 
 def insert_meter_readings(
@@ -134,7 +136,7 @@ def insert_meter_readings(
     # Ensure usage column is numeric
     df[usage_col] = pd.to_numeric(df[usage_col], errors="coerce")
     df = df.dropna(subset=[usage_col])
-    
+
     # Handle kVA column if present
     if kva_col and kva_col in df.columns:
         df[kva_col] = pd.to_numeric(df[kva_col], errors="coerce")
@@ -145,9 +147,12 @@ def insert_meter_readings(
 
     # Prepare values for insertion
     records = list(
-        zip([
-            customer_id
-        ] * len(df), df[timestamp_col].tolist(), df[usage_col].astype(float).tolist(), kva_values)
+        zip(
+            [customer_id] * len(df),
+            df[timestamp_col].tolist(),
+            df[usage_col].astype(float).tolist(),
+            kva_values,
+        )
     )
     if not records:
         print("No valid meter readings found to insert.")
