@@ -12,6 +12,7 @@ build/
 venv/
 .env
 .venv
+.hypothesis/
 venv/
 env/
 *.sqlite3

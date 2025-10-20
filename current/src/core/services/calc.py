@@ -37,7 +37,7 @@ import math
 import ast
 import calendar
 import logging
-from typing import Dict, Any, Optional, Callable
+from typing import Dict, Any, Optional, Callable, Tuple
 
 from sqlalchemy import select, and_
 from sqlalchemy.orm import Session
@@ -123,133 +123,165 @@ def _build_expr_variables(base_vars: dict) -> dict:
 
     return v_clean
 
-def _evaluate_expression(expr: str, variables: dict, comp_id: str, functions: dict = None):
-    """Wrapper around core.safe_eval to catch UnsafeExpression and other runtime errors."""
+def _evaluate_expression(expr: str, variables: Dict[str, Any], comp_id: str = "") -> Tuple[float, Dict[str, str] or None]:
+    """
+    Evaluate expression using core.safe_eval but perform extra AST checks:
+      - reject any function calls
+      - reject any dunder names (names starting with __)
+    Returns (float_value, None) on success, or (0.0, {"error": msg}) on failure.
+    """
+    expr = expr or ""
+    # Quick parse to validate syntax and inspect AST for forbidden constructs
     try:
-        # call core.safe_eval; it will raise UnsafeExpression on malicious constructs
-        result = safe_eval_core(expr, variables, functions=functions)
-        # numeric guard
-        if isinstance(result, bool):
-            # comparisons allowed, but we expect arithmetic to be numeric
-            # convert bool to numeric (True->1, False->0) OR raise; here convert to 1/0
-            result = 1.0 if result else 0.0
-        if not isinstance(result, (int, float)):
-            raise UnsafeExpr("expression did not yield numeric result")
-        if abs(result) > 1e13:
-            raise UnsafeExpr("expression result magnitude suspiciously large")
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as e:
+        return 0.0, {"error": f"syntax error: {e}"}
+
+    # Disallow any function calls
+    class _CallChecker(ast.NodeVisitor):
+        def visit_Call(self, node: ast.Call):
+            raise ValueError("function calls are forbidden")
+
+    # Disallow dunder names
+    class _DunderChecker(ast.NodeVisitor):
+        def visit_Name(self, node: ast.Name):
+            if node.id.startswith("__"):
+                raise ValueError("dunder names are forbidden")
+
+    try:
+        _CallChecker().visit(tree)
+        _DunderChecker().visit(tree)
+    except ValueError as e:
+        raw_msg = str(e) or ""
+        msg = raw_msg if ("dunder" in raw_msg.lower() or "forbidden" in raw_msg.lower()) else "forbidden: " + raw_msg
+        logger.warning("Unsafe expression in comp_id=%s expr=%s -> %s", comp_id, expr, msg)
+        return 0.0, {"error": msg}
+
+    # Delegate to the existing safe evaluator and normalize its errors
+    try:
+        result = safe_eval_core(expr, variables or {})
         return float(result), None
     except UnsafeExpr as e:
-        logger.warning("Unsafe expression in component %s: %s", comp_id, str(e))
-        return 0.0, {"error": str(e), "kind": "unsafe"}
+        raw_msg = str(e) or ""
+        expr_lower = expr.lower()
+        # Prefer explicit 'dunder' message when expression contains __ or import attempts
+        if "__" in expr or "__import__" in expr_lower or "import " in expr_lower:
+            msg = "dunder names are forbidden"
+        elif "dunder" in raw_msg.lower() or "forbidden" in raw_msg.lower():
+            msg = raw_msg
+        else:
+            msg = "forbidden: " + raw_msg
+        logger.warning("Unsafe expression in comp_id=%s expr=%s -> %s", comp_id, expr, msg)
+        return 0.0, {"error": msg}
     except Exception as e:
-        logger.exception("Error evaluating expression for component %s", comp_id)
-        return 0.0, {"error": str(e), "kind": "error"}
+        logger.exception("Error evaluating expression comp_id=%s expr=%s", comp_id, expr)
+        return 0.0, {"error": str(e)}
 
 
 # this function has been archived, currently using core.safe_eval; kept for reference
-def old_safe_eval(expr: str, variables: Dict[str, Any]) -> float:
-    """Safely evaluate an arithmetic expression using whitelisted functions.
+# def old_safe_eval(expr: str, variables: Dict[str, Any]) -> float:
+#     """Safely evaluate an arithmetic expression using whitelisted functions.
 
-    Only allows basic arithmetic operations, comparison, boolean operators,
-    names corresponding to variables in `variables`, and functions from math,
-    min, max, and round.
+#     Only allows basic arithmetic operations, comparison, boolean operators,
+#     names corresponding to variables in `variables`, and functions from math,
+#     min, max, and round.
 
-    Archived in favor of core.safe_eval; kept for reference.
-    Changed name to old_safe_eval for clarity.
-    """
-    # Prepare allowed names
-    allowed_funcs: Dict[str, Callable] = {
-        'min': min,
-        'max': max,
-        'round': round,
-    }
-    # Add math functions
-    for fname in dir(math):
-        if not fname.startswith('_'):
-            func = getattr(math, fname)
-            if callable(func):
-                allowed_funcs[fname] = func
+#     Archived in favor of core.safe_eval; kept for reference.
+#     Changed name to old_safe_eval for clarity.
+#     """
+#     # Prepare allowed names
+#     allowed_funcs: Dict[str, Callable] = {
+#         'min': min,
+#         'max': max,
+#         'round': round,
+#     }
+#     # Add math functions
+#     for fname in dir(math):
+#         if not fname.startswith('_'):
+#             func = getattr(math, fname)
+#             if callable(func):
+#                 allowed_funcs[fname] = func
 
-    allowed_names = set(variables.keys()) | set(allowed_funcs.keys()) | {'math'}
+#     allowed_names = set(variables.keys()) | set(allowed_funcs.keys()) | {'math'}
 
-    def _eval(node):
-        if isinstance(node, ast.Expression):
-            return _eval(node.body)
-        if isinstance(node, ast.Num):  # type: ignore
-            return node.n
-        if isinstance(node, ast.Constant):  # for Python3.8+
-            return node.value
-        if isinstance(node, ast.BinOp):
-            left = _eval(node.left)
-            right = _eval(node.right)
-            if isinstance(node.op, ast.Add):
-                return left + right
-            elif isinstance(node.op, ast.Sub):
-                return left - right
-            elif isinstance(node.op, ast.Mult):
-                return left * right
-            elif isinstance(node.op, ast.Div):
-                return left / right
-            elif isinstance(node.op, ast.Mod):
-                return left % right
-            elif isinstance(node.op, ast.Pow):
-                return left ** right
-        if isinstance(node, ast.UnaryOp):
-            operand = _eval(node.operand)
-            if isinstance(node.op, ast.UAdd):
-                return +operand
-            elif isinstance(node.op, ast.USub):
-                return -operand
-        if isinstance(node, ast.Name):
-            if node.id in variables:
-                return variables[node.id]
-            if node.id in allowed_funcs:
-                return allowed_funcs[node.id]
-            if node.id == 'math':
-                return math
-            raise ValueError(f"Use of name {node.id} not allowed")
-        if isinstance(node, ast.Call):
-            func = _eval(node.func)
-            args = [_eval(arg) for arg in node.args]
-            kwargs = {kw.arg: _eval(kw.value) for kw in node.keywords}
-            return func(*args, **kwargs)
-        if isinstance(node, ast.IfExp):
-            cond = _eval(node.test)
-            return _eval(node.body) if cond else _eval(node.orelse)
-        if isinstance(node, ast.Compare):
-            left = _eval(node.left)
-            results = []
-            for op, comparator in zip(node.ops, node.comparators):
-                right = _eval(comparator)
-                if isinstance(op, ast.Lt):
-                    results.append(left < right)
-                elif isinstance(op, ast.LtE):
-                    results.append(left <= right)
-                elif isinstance(op, ast.Gt):
-                    results.append(left > right)
-                elif isinstance(op, ast.GtE):
-                    results.append(left >= right)
-                elif isinstance(op, ast.Eq):
-                    results.append(left == right)
-                elif isinstance(op, ast.NotEq):
-                    results.append(left != right)
-                else:
-                    raise ValueError(f"Comparison operator {op} not allowed")
-                left = right
-            return all(results)
-        if isinstance(node, ast.BoolOp):
-            values = [_eval(v) for v in node.values]
-            if isinstance(node.op, ast.And):
-                return all(values)
-            elif isinstance(node.op, ast.Or):
-                return any(values)
-        raise ValueError(f"Unsupported expression: {ast.dump(node)}")
+#     def _eval(node):
+#         if isinstance(node, ast.Expression):
+#             return _eval(node.body)
+#         if isinstance(node, ast.Num):  # type: ignore
+#             return node.n
+#         if isinstance(node, ast.Constant):  # for Python3.8+
+#             return node.value
+#         if isinstance(node, ast.BinOp):
+#             left = _eval(node.left)
+#             right = _eval(node.right)
+#             if isinstance(node.op, ast.Add):
+#                 return left + right
+#             elif isinstance(node.op, ast.Sub):
+#                 return left - right
+#             elif isinstance(node.op, ast.Mult):
+#                 return left * right
+#             elif isinstance(node.op, ast.Div):
+#                 return left / right
+#             elif isinstance(node.op, ast.Mod):
+#                 return left % right
+#             elif isinstance(node.op, ast.Pow):
+#                 return left ** right
+#         if isinstance(node, ast.UnaryOp):
+#             operand = _eval(node.operand)
+#             if isinstance(node.op, ast.UAdd):
+#                 return +operand
+#             elif isinstance(node.op, ast.USub):
+#                 return -operand
+#         if isinstance(node, ast.Name):
+#             if node.id in variables:
+#                 return variables[node.id]
+#             if node.id in allowed_funcs:
+#                 return allowed_funcs[node.id]
+#             if node.id == 'math':
+#                 return math
+#             raise ValueError(f"Use of name {node.id} not allowed")
+#         if isinstance(node, ast.Call):
+#             func = _eval(node.func)
+#             args = [_eval(arg) for arg in node.args]
+#             kwargs = {kw.arg: _eval(kw.value) for kw in node.keywords}
+#             return func(*args, **kwargs)
+#         if isinstance(node, ast.IfExp):
+#             cond = _eval(node.test)
+#             return _eval(node.body) if cond else _eval(node.orelse)
+#         if isinstance(node, ast.Compare):
+#             left = _eval(node.left)
+#             results = []
+#             for op, comparator in zip(node.ops, node.comparators):
+#                 right = _eval(comparator)
+#                 if isinstance(op, ast.Lt):
+#                     results.append(left < right)
+#                 elif isinstance(op, ast.LtE):
+#                     results.append(left <= right)
+#                 elif isinstance(op, ast.Gt):
+#                     results.append(left > right)
+#                 elif isinstance(op, ast.GtE):
+#                     results.append(left >= right)
+#                 elif isinstance(op, ast.Eq):
+#                     results.append(left == right)
+#                 elif isinstance(op, ast.NotEq):
+#                     results.append(left != right)
+#                 else:
+#                     raise ValueError(f"Comparison operator {op} not allowed")
+#                 left = right
+#             return all(results)
+#         if isinstance(node, ast.BoolOp):
+#             values = [_eval(v) for v in node.values]
+#             if isinstance(node.op, ast.And):
+#                 return all(values)
+#             elif isinstance(node.op, ast.Or):
+#                 return any(values)
+#         raise ValueError(f"Unsupported expression: {ast.dump(node)}")
 
-    try:
-        parsed = ast.parse(expr, mode='eval')
-    except Exception as e:
-        raise ValueError(f"Invalid expression: {expr}: {e}")
-    return float(_eval(parsed))
+#     try:
+#         parsed = ast.parse(expr, mode='eval')
+#     except Exception as e:
+#         raise ValueError(f"Invalid expression: {expr}: {e}")
+#     return float(_eval(parsed))
 
 
 def _parse_rate(unit: str, value: float, days: int, billing_start: date) -> float:
@@ -546,19 +578,41 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         if units_used is None:
             continue
 
-        if err:
-            breakdown[comp_id] = {
-                'units_used': round(units_used, 4) if isinstance(units_used, float) else int(units_used),
-                'unit_label': unit_label,
-                'cost': round(cost_float, 4),
-                'error': err
-            }
-        else:
-            breakdown[comp_id] = {
-                'units_used': round(units_used, 4) if isinstance(units_used, float) else int(units_used),
-                'unit_label': unit_label,
-                'cost': round(cost_float, 4)
-            }
+        if 'err' not in locals():
+            err = None
+
+        # build compact debug info (avoid dumping huge objects)
+        debug_info = {
+            "expr": expr,
+            "rate_dollars": round(rate_dollars, 8),
+            "units_for_tier": round(usage_for_tier, 4) if isinstance(usage_for_tier, (int, float)) else usage_for_tier,
+        }
+        # optionally include the sanitized variables — but avoid huge dumps
+        # include only common scalars to keep logs small
+        vars_subset = {}
+        for k in ("total_usage", "peak_usage", "off_peak_usage", "shoulder_usage", "max_kva", "incentive_kva", "days", "rate", "loss_factor"):
+            if k in vars_for_expr_sanitized:
+                try:
+                    vars_subset[k] = float(vars_for_expr_sanitized[k])
+                except Exception:
+                    vars_subset[k] = vars_for_expr_sanitized[k]
+        debug_info["vars"] = vars_subset
+
+        # cost_float may not exist if conversion failed; default to 0.0
+        if 'cost_float' not in locals():
+            cost_float = 0.0
+
+        # single place to create breakdown entry
+        comp_entry = {
+            'units_used': round(units_used, 4) if isinstance(units_used, float) else int(units_used),
+            'unit_label': unit_label,
+            'cost': round(cost_float, 4),
+            'debug': debug_info
+        }
+        if err is not None:
+            comp_entry['debug']['error'] = err
+
+        breakdown[comp_id] = comp_entry
         total_cost += cost_float
 
     return {

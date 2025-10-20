@@ -17,8 +17,14 @@ from core.database import get_db
 from core.services.calc import calculate_bill, upsert_calc_run
 from core.services.checksum import compute_checksum
 from core.models import CalcRun, TariffVersion
+from core.safe_eval import DEFAULT_FUNCTIONS
 
 import ast
+
+ALLOWED_VAR_NAMES = {
+    "total_usage","peak_usage","off_peak_usage","off_peak","offpeak","shoulder_usage","shoulder",
+    "max_kva","incentive_kva","rate","loss_factor","days","billing_period_start","billing_period_end"
+}
 
 FORBIDDEN_NODE_TYPES = (
     ast.Attribute, ast.Subscript, ast.Lambda, ast.ListComp, ast.SetComp,
@@ -44,19 +50,29 @@ def validate_calculation_ast(expr: str) -> Optional[str]:
         tree = ast.parse(expr, mode="eval")
     except SyntaxError as e:
         return f"syntax error: {e.msg}"
-
     for node in ast.walk(tree):
         if isinstance(node, FORBIDDEN_NODE_TYPES):
             return f"forbidden construct in calculation: {node.__class__.__name__}"
         if isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name):
                 return "only simple function calls allowed (no attribute calls)"
-            # optionally disallow dunder function names
             if node.func.id.startswith("__"):
                 return "dunder function calls forbidden"
+            # check function name is in whitelist
+            if node.func.id not in DEFAULT_FUNCTIONS:
+                return f"function '{node.func.id}' not allowed"
         if isinstance(node, ast.Name):
             if node.id.startswith("__"):
                 return "dunder names forbidden"
+            # allow function names (they appear as Name nodes), but also allow allowed var names and usage_* patterns
+            if node.id in DEFAULT_FUNCTIONS:
+                continue
+            if node.id in ALLOWED_VAR_NAMES:
+                continue
+            if node.id.startswith("usage_") or node.id.startswith("network_"):
+                continue
+            # allow numeric literals handled elsewhere; but a bare unknown name is forbidden
+            return f"unknown name in calculation: {node.id}"
     return None
 
 # Set up logging
