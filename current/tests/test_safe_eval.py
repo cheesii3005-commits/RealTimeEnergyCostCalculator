@@ -25,9 +25,14 @@ from core.safe_eval import (
     UnsafeExpression,
     MAX_ABS_NUMBER,
     MAX_POW_EXPONENT,
+    ALLOWED_VAR_NAMES,
 )
 
 # Allowed expressions
+
+def test_allowed_var_names_contains_expected():
+    for expected in ("total_usage", "peak_usage", "rate", "days", "max_kw"):
+        assert expected in ALLOWED_VAR_NAMES, f"{expected} missing from ALLOWED_VAR_NAMES"
 
 def test_basic_arithmetic():
     v = {"total_usage": 150, "rate": 0.25}

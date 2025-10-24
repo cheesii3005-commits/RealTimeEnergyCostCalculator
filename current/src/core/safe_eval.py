@@ -20,6 +20,18 @@ DEFAULT_FUNCTIONS: Dict[str, Any] = {
     "sqrt": math.sqrt,
 }
 
+ALLOWED_VAR_NAMES = {
+    "total_usage","usage_total",
+    "peak_usage","usage_peak",
+    "off_peak_usage","usage_offpeak","off_peak","offpeak",
+    "shoulder_usage","usage_shoulder","shoulder",
+    "max_kva","max_kw","incentive_kva",
+    "rate","loss_factor","days",
+    "billing_period_start","billing_period_end",
+    # network_* aliases
+    "network_peak_usage","network_off_peak_usage","network_total_usage"
+}
+
 # Allowed operators and guards
 ALLOWED_BINOPS = {ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Pow, ast.FloorDiv}
 ALLOWED_UNARYOPS = {ast.UAdd, ast.USub}

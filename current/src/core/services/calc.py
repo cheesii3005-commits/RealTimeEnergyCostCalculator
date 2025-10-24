@@ -138,7 +138,9 @@ def _build_expr_variables(base_vars: dict) -> dict:
 
     return v_clean
 
-def _evaluate_expression(expr: str, variables: Dict[str, Any], comp_id: str = "") -> Tuple[float, Dict[str, str] or None]:
+from typing import Union
+
+def _evaluate_expression(expr: str, variables: Dict[str, Any], comp_id: str = "") -> Tuple[float, Union[Dict[str, str], None]]:
     """
     Evaluate expression using core.safe_eval but perform extra AST checks:
       - reject any function calls

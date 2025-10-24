@@ -17,14 +17,9 @@ from core.database import get_db
 from core.services.calc import calculate_bill, upsert_calc_run
 from core.services.checksum import compute_checksum
 from core.models import CalcRun, TariffVersion
-from core.safe_eval import DEFAULT_FUNCTIONS
+from core.safe_eval import DEFAULT_FUNCTIONS, ALLOWED_VAR_NAMES
 
 import ast
-
-ALLOWED_VAR_NAMES = {
-    "total_usage","peak_usage","off_peak_usage","off_peak","offpeak","shoulder_usage","shoulder",
-    "max_kva","incentive_kva","rate","loss_factor","days","billing_period_start","billing_period_end"
-}
 
 FORBIDDEN_NODE_TYPES = (
     ast.Attribute, ast.Subscript, ast.Lambda, ast.ListComp, ast.SetComp,
