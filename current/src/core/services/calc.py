@@ -81,7 +81,7 @@ def _build_expr_variables(base_vars: dict) -> dict:
     # canonical names we expose
     allowed_keys = [
         "total_usage", "peak_usage", "off_peak_usage", "shoulder_usage",
-        "max_kva", "incentive_kva", "rate", "loss_factor", "days",
+        "max_kva", "max_kw", "incentive_kva", "rate", "loss_factor", "days",
         "billing_period_start", "billing_period_end"
     ]
 
@@ -120,6 +120,21 @@ def _build_expr_variables(base_vars: dict) -> dict:
         v_clean["offpeak"] = v_clean["off_peak_usage"]
     if "shoulder_usage" in v_clean and "shoulder" not in v_clean:
         v_clean["shoulder"] = v_clean["shoulder_usage"]
+        
+    if getattr(base_vars, "kva_demand", None) is not None:
+        kva_value = float(base_vars.kva_demand)
+        max_kva = max(max_kva, kva_value)
+        incentive_kva = max(incentive_kva, kva_value)
+
+    # If meter reading includes recorded KW, capture it as well.
+    if getattr(base_vars, "kw", None) is not None:
+        try:
+            kw_val = float(base_vars.kw)
+            max_kw = max(max_kw, kw_val)
+        except Exception:
+            # ignore non-numeric kw entries
+            pass
+
 
     return v_clean
 
@@ -176,113 +191,6 @@ def _evaluate_expression(expr: str, variables: Dict[str, Any], comp_id: str = ""
     except Exception as e:
         logger.exception("Error evaluating expression comp_id=%s expr=%s", comp_id, expr)
         return 0.0, {"error": str(e)}
-
-
-# this function has been archived, currently using core.safe_eval; kept for reference
-# def old_safe_eval(expr: str, variables: Dict[str, Any]) -> float:
-#     """Safely evaluate an arithmetic expression using whitelisted functions.
-
-#     Only allows basic arithmetic operations, comparison, boolean operators,
-#     names corresponding to variables in `variables`, and functions from math,
-#     min, max, and round.
-
-#     Archived in favor of core.safe_eval; kept for reference.
-#     Changed name to old_safe_eval for clarity.
-#     """
-#     # Prepare allowed names
-#     allowed_funcs: Dict[str, Callable] = {
-#         'min': min,
-#         'max': max,
-#         'round': round,
-#     }
-#     # Add math functions
-#     for fname in dir(math):
-#         if not fname.startswith('_'):
-#             func = getattr(math, fname)
-#             if callable(func):
-#                 allowed_funcs[fname] = func
-
-#     allowed_names = set(variables.keys()) | set(allowed_funcs.keys()) | {'math'}
-
-#     def _eval(node):
-#         if isinstance(node, ast.Expression):
-#             return _eval(node.body)
-#         if isinstance(node, ast.Num):  # type: ignore
-#             return node.n
-#         if isinstance(node, ast.Constant):  # for Python3.8+
-#             return node.value
-#         if isinstance(node, ast.BinOp):
-#             left = _eval(node.left)
-#             right = _eval(node.right)
-#             if isinstance(node.op, ast.Add):
-#                 return left + right
-#             elif isinstance(node.op, ast.Sub):
-#                 return left - right
-#             elif isinstance(node.op, ast.Mult):
-#                 return left * right
-#             elif isinstance(node.op, ast.Div):
-#                 return left / right
-#             elif isinstance(node.op, ast.Mod):
-#                 return left % right
-#             elif isinstance(node.op, ast.Pow):
-#                 return left ** right
-#         if isinstance(node, ast.UnaryOp):
-#             operand = _eval(node.operand)
-#             if isinstance(node.op, ast.UAdd):
-#                 return +operand
-#             elif isinstance(node.op, ast.USub):
-#                 return -operand
-#         if isinstance(node, ast.Name):
-#             if node.id in variables:
-#                 return variables[node.id]
-#             if node.id in allowed_funcs:
-#                 return allowed_funcs[node.id]
-#             if node.id == 'math':
-#                 return math
-#             raise ValueError(f"Use of name {node.id} not allowed")
-#         if isinstance(node, ast.Call):
-#             func = _eval(node.func)
-#             args = [_eval(arg) for arg in node.args]
-#             kwargs = {kw.arg: _eval(kw.value) for kw in node.keywords}
-#             return func(*args, **kwargs)
-#         if isinstance(node, ast.IfExp):
-#             cond = _eval(node.test)
-#             return _eval(node.body) if cond else _eval(node.orelse)
-#         if isinstance(node, ast.Compare):
-#             left = _eval(node.left)
-#             results = []
-#             for op, comparator in zip(node.ops, node.comparators):
-#                 right = _eval(comparator)
-#                 if isinstance(op, ast.Lt):
-#                     results.append(left < right)
-#                 elif isinstance(op, ast.LtE):
-#                     results.append(left <= right)
-#                 elif isinstance(op, ast.Gt):
-#                     results.append(left > right)
-#                 elif isinstance(op, ast.GtE):
-#                     results.append(left >= right)
-#                 elif isinstance(op, ast.Eq):
-#                     results.append(left == right)
-#                 elif isinstance(op, ast.NotEq):
-#                     results.append(left != right)
-#                 else:
-#                     raise ValueError(f"Comparison operator {op} not allowed")
-#                 left = right
-#             return all(results)
-#         if isinstance(node, ast.BoolOp):
-#             values = [_eval(v) for v in node.values]
-#             if isinstance(node.op, ast.And):
-#                 return all(values)
-#             elif isinstance(node.op, ast.Or):
-#                 return any(values)
-#         raise ValueError(f"Unsupported expression: {ast.dump(node)}")
-
-#     try:
-#         parsed = ast.parse(expr, mode='eval')
-#     except Exception as e:
-#         raise ValueError(f"Invalid expression: {expr}: {e}")
-#     return float(_eval(parsed))
-
 
 def _parse_rate(unit: str, value: float, days: int, billing_start: date) -> float:
     """
@@ -408,6 +316,7 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     off_peak_usage: float = 0.0
     shoulder_usage: float = 0.0
     max_kva: float = 0.0
+    max_kw: float = 0.0
     incentive_kva: float = 0.0
     
     # Debug: Track processed readings
@@ -421,13 +330,19 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         total_usage += float(r.kwh_used)
         processed_count += 1
         
-        # Track kVA demand if available
-        if r.kva_demand is not None:
+        if getattr(r, "kva_demand", None) is not None:
             kva_value = float(r.kva_demand)
             max_kva = max(max_kva, kva_value)
-            # For incentive kVA, we'll use the same value for now
-            # In a real system, this might be calculated differently
             incentive_kva = max(incentive_kva, kva_value)
+
+        if getattr(r, "kw", None) is not None:
+            try:
+                kw_val = float(r.kw)
+                max_kw = max(max_kw, kw_val)
+            except Exception:
+                # ignore non-numeric kw entries
+                pass
+
         
         # Determine which time band this reading falls into
         band_id = assign_band(r.timestamp, canonical)
@@ -470,6 +385,7 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         'network_off_peak_usage': network_off_peak_usage,
         'network_total_usage': total_usage,
         'max_kva': max_kva,
+        'max_kw': max_kw,
         'incentive_kva': incentive_kva,
         'days': days,
         'billing_period_start': billing_start_date.strftime("%Y-%m-%d"),

@@ -1,4 +1,3 @@
-# tests/test_safe_eval.py
 
 #Test for safe_eval
 #1. Install requirements:  pip install pytest hypothesis requests pandas
