@@ -53,7 +53,7 @@
 
 ## 6. Integration Test & Logging
 
-- Integration tests fetch data from API (`/customers`, `/meter_readings`, `/formulas`, `/tariff_components`) and process it through the billing engine.
+- Integration tests fetch data from API (`/customers`, `/meter_reading`, `/formulas`, `/tariff_components`) and process it through the billing engine.
 - Charges, variables, and intermediate formula results are logged for auditing.
 - Optional POST to API verified for correctness.
 - Manual inputs for network peak usage (`input()`) are overridden in automated tests using `monkeypatch` to prevent blocking CI pipelines.  

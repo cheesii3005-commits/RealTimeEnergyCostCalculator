@@ -5,9 +5,31 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "${POSTGRES_PORT}:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - ./db/initdb:/docker-entrypoint-initdb.d:ro
       - energy_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-energy}"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  test-runner:
+    build:
+      context: ..
+      dockerfile: Dockerfile.test
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      DB_HOST: db
+      DB_PORT: "${POSTGRES_PORT:-5432}"
+    # remove automatic restart so the container exits with pytest result
+    restart: "no"
+    # no ports exposed; it's a transient runner
+    tty: true
+
 volumes:
   energy_pgdata:

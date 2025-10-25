@@ -1,6 +1,13 @@
 import pytest
 from api.main import validate_calculation_ast
+from core.safe_eval import ALLOWED_VAR_NAMES, DEFAULT_FUNCTIONS
 
+def test_validate_known_allowed_names():
+    # build expression using some of the real allowed names
+    for var in ("max_kw", "max_kva", "total_usage", "rate"):
+        if var in ALLOWED_VAR_NAMES:
+            assert validate_calculation_ast(f"{var} * rate") is None
+            
 def test_validate_simple_allowed_expr():
     assert validate_calculation_ast("total_usage * rate") is None
     assert validate_calculation_ast("min(total_usage, 100) * rate") is None

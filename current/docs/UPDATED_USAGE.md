@@ -33,7 +33,7 @@ Define all tables and insert initial region, customer, tariff, and unit data.
 c. Meter Data Ingestion
 
 03-insert_meter_readings.py:
-Loads meter readings from Excel (Sample Meter Data.xlsx) and inserts them into the meter_readings table in the database.
+Loads meter readings from Excel (Sample Meter Data.xlsx) and inserts them into the meter_reading table in the database.
 
 2. API SERVER
 a. API Models & Schemas
@@ -81,7 +81,7 @@ Inspect tables (SELECT * FROM ...;)
 Check meter readings, invoices, etc.
 c. API Testing
 
-Use curl or browser to hit endpoints (e.g., /customers, /meter_readings).
+Use curl or browser to hit endpoints (e.g., /customers, /meter_reading).
 Swagger UI at http://localhost:8000/docs for interactive API testing.
 
 5. DATA FILES

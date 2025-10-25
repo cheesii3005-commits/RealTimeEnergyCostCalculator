@@ -21,7 +21,7 @@ class Customer(Base):
     region_id = Column(Integer, ForeignKey("region.id", ondelete="SET NULL"))
 
     region = relationship("Region", back_populates="customers")
-    meter_readings = relationship("MeterReading", back_populates="customer")
+    meter_reading = relationship("MeterReading", back_populates="customer")
     invoices = relationship("Invoice", back_populates="customer")
     calc_runs = relationship("CalcRun", back_populates="customer")
 
@@ -68,7 +68,7 @@ class MeterReading(Base):
     kwh_used = Column(Numeric(10,4), nullable=False)
     kva_demand = Column(Numeric(10,4), nullable=True)  # kVA demand reading
 
-    customer = relationship("Customer", back_populates="meter_readings")
+    customer = relationship("Customer", back_populates="meter_reading")
 
 class CalcRun(Base):
     __tablename__ = "calc_runs"

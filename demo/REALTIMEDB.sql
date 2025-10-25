@@ -136,13 +136,13 @@ GROUP BY customer_id, date_trunc('month', reading_time);
 --Meter Readings
 -- > meter_reading will liekly contain millions of rows, with most queries filtered by customers and a time window
 -- > by introducing this composite index cust_id + read_time, makes lookups faster
-CREATE INDEX IF NOT EXISTS ix_meter_reading_customer_time
+CREATE INDEX IF NOT EXISTS ix_meter_readings_customer_time
   ON meter_reading(customer_id, reading_time DESC);
 
 --recent data focus
 -- > for dashboards and real time reports in which mostly query recent readings like current year or month
 -- > WHERE clause makes it a partial index, faster search
-CREATE INDEX IF NOT EXISTS ix_meter_reading_recent
+CREATE INDEX IF NOT EXISTS ix_meter_readings_recent
   ON meter_reading(reading_time)
   WHERE reading_timr > date_trunc('year', now());
 

@@ -33,6 +33,7 @@ from core.safe_eval import safe_eval as safe_eval_core, UnsafeExpression as Unsa
 from decimal import Decimal
 import numbers
 from datetime import datetime, date, timezone, timedelta
+from zoneinfo import ZoneInfo
 import math
 import ast
 import calendar
@@ -71,6 +72,7 @@ def _to_number(val):
     except Exception:
         raise ValueError(f"Non-numeric value passed to evaluator: {type(val).__name__}")
 
+# TODO: allowed functions need to be passed in from config or higher-level module
 def _build_expr_variables(base_vars: dict) -> dict:
     """
     Build the final variables dict passed to safe_eval.
@@ -134,7 +136,14 @@ def _build_expr_variables(base_vars: dict) -> dict:
         except Exception:
             # ignore non-numeric kw entries
             pass
-
+    
+    for opt in ("usage_controlled", "usage_manually_measured", "usage_all", "usage_total"):
+        if opt in base_vars and opt not in v_clean:
+            try:
+                v_clean[opt] = _to_number(base_vars[opt])
+            except Exception:
+                logger.warning("Non-numeric variable %s=%s; coercing to 0.0", opt, base_vars[opt])
+                v_clean[opt] = 0.0
 
     return v_clean
 
@@ -283,34 +292,45 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         return {"total_cost": 0.0, "breakdown": {}, "units": "AUD"}
     canonical = tv.canonical_json or {}
     components = canonical.get("components", [])
+    
     time_bands = canonical.get("time_bands", [])
 
     # The database stores timestamps in Melbourne time (no timezone info)
     # So we just need to remove the timezone info from the input timestamps
-    if start.tzinfo is not None:
-        start_utc = start.replace(tzinfo=None)
-        logger.info(f"Removed timezone from start: {start} -> {start_utc}")
-    else:
-        start_utc = start
-        
-    if end.tzinfo is not None:
-        end_utc = end.replace(tzinfo=None)
-        logger.info(f"Removed timezone from end: {end} -> {end_utc}")
-    else:
-        end_utc = end
+    LOCAL_TZ = ZoneInfo("Australia/Melbourne")
+    def _to_local_naive(dt):
+        if dt is None:
+            return None
+        # If dt is timezone-aware, convert to local tz then drop tzinfo.
+        if dt.tzinfo is not None:
+            dt_local = dt.astimezone(LOCAL_TZ).replace(tzinfo=None)
+            logger.info("Converted aware dt to local naive: %s -> %s", dt, dt_local)
+            return dt_local
+        # If dt is naive, assume it's already local wall time
+        return dt
+
+    start_local = _to_local_naive(start)
+    end_local = _to_local_naive(end)
 
     # Fetch meter readings for the period
     readings = db.execute(
         select(MeterReading).where(
             MeterReading.customer_id == customer_id,
-            MeterReading.timestamp >= start_utc,
-            MeterReading.timestamp < end_utc
+            MeterReading.timestamp >= start_local,
+            MeterReading.timestamp < end_local
         ).order_by(MeterReading.timestamp.asc())
     ).scalars().all()
 
+    for sample in readings[:20]:
+        try:
+            band_id = assign_band(sample.timestamp, canonical)
+        except Exception as e:
+            band_id = f"assign_error: {e}"
+        logger.debug("SAMPLE_READING ts=%s kWh=%s band=%s", sample.timestamp, getattr(sample, "kwh_used", None), band_id)
+
     # Compute days in period (inclusive of start date but not end date)
     # changes: added 1 for inclusive counting of days
-    days = max(1, (end.date() - start.date()).days + 1)
+    days = max(1, (end_local.date() - start_local.date()).days + 1)
 
     # Aggregate usage (kWh) by band and track kVA demand
     total_usage: float = 0.0
@@ -346,16 +366,21 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
                 pass
 
         
-        # Determine which time band this reading falls into
         band_id = assign_band(r.timestamp, canonical)
         b = (band_id or '').lower()
-        # Treat variations of peak / offpeak / shoulder identically
-        if b in ('peak', 'usage_peak', 'retail_peak', 'network_peak'):
+
+        # Robust classification: check for keywords inside the band id
+        # common patterns in canonical tariffs: 'peak', 'shoulder', 'offpeak', 'off', 'all'
+        if 'peak' in b:
             peak_usage += float(r.kwh_used)
-        elif b in ('shoulder', 'usage_shoulder', 'retail_shoulder', 'network_shoulder'):
+        elif 'shoulder' in b:
             shoulder_usage += float(r.kwh_used)
+        elif 'off' in b or b == 'all' or 'idle' in b:
+            # 'off' will match 'offpeak' and 'off_peak'; 'all' explicitly maps to off-peak default
+            off_peak_usage += float(r.kwh_used)
         else:
-            # offpeak or any other band falls into off_peak_usage by default
+            # Unknown band label — treat as off-peak but log for later audit
+            logger.debug("Unrecognized band '%s' for timestamp %s; treating as off-peak", band_id, r.timestamp)
             off_peak_usage += float(r.kwh_used)
     
     # Debug: Log processing summary
@@ -374,10 +399,11 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     total_cost = 0.0
 
     # Determine billing start date for proration
-    billing_start_date = start.date()
+    billing_start_date = start_local.date()
 
     # Variables common across all components
     # Note: network_* variables mirror retail usage, as separate network readings are not available.
+    # TODO: readings are hard-coded, use naming convention if available in future
     base_vars = {
         'total_usage': total_usage,
         'peak_usage': peak_usage,
@@ -391,7 +417,13 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         'incentive_kva': incentive_kva,
         'days': days,
         'billing_period_start': billing_start_date.strftime("%Y-%m-%d"),
-        'billing_period_end': (end.date()).strftime("%Y-%m-%d"),
+        'billing_period_end': (end_local.date()).strftime("%Y-%m-%d"),
+        # Defaults for optional / variant-specific usage buckets
+        # TODO: these may be populated from meter readings if available in future
+        'usage_controlled': 0.0,
+        'usage_manually_measured': 0.0,
+        'usage_all': total_usage,   # variant alias
+        'usage_total': total_usage,
     }
 
     for comp in components:
