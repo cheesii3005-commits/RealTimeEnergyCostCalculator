@@ -1,5 +1,5 @@
 import pytest
-from system_api_module import process_period
+from core.system_api_module import process_period
 
 
 @pytest.fixture

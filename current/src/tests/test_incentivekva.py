@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import pytest
 
-from helperfunctions import get_incentive_kva, Agg 
+from core.helperfunctions import get_incentive_kva, Agg 
 
 TZ = "Australia/Melbourne"
 

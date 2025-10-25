@@ -1,22 +1,20 @@
-# Dockerfile.test
 FROM python:3.11-slim
 
-# install build deps + small client to use pg_isready
+# Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc libpq-dev build-essential git curl ca-certificates postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# copy only requirements first for caching
 COPY current/requirements.txt /app/current-requirements.txt
-RUN pip install --upgrade pip
-RUN pip install -r /app/current-requirements.txt
 
-# copy the repo into the image
+# CRITICAL FIX: Use pip's '--no-cache-dir' and ensure no old compiled files interfere.
+RUN pip install --upgrade pip
+RUN pip install --no-cache-dir --compile -r /app/current-requirements.txt
+
 COPY . /app
 
-# ensure the runner script is present at a stable location and executable
 RUN mkdir -p /app/tests \
  && if [ -f /app/current/tests/run_tests.sh ]; then \
       cp /app/current/tests/run_tests.sh /app/tests/run_tests.sh; \

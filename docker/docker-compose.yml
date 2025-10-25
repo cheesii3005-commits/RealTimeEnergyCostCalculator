@@ -1,3 +1,4 @@
+# docker/docker-compose.yml
 services:
   db:
     image: postgres:16
@@ -9,27 +10,24 @@ services:
     volumes:
       - ./db/initdb:/docker-entrypoint-initdb.d:ro
       - energy_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-energy}"]
-      interval: 2s
-      timeout: 2s
-      retries: 30
 
   test-runner:
     build:
+      # IMPORTANT: build from repo root so `current/` is included
       context: ..
       dockerfile: Dockerfile.test
+    image: energy-test-runner:latest
     depends_on:
-      db:
-        condition: service_healthy
+      - db
     environment:
-      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       DB_HOST: db
-      DB_PORT: "${POSTGRES_PORT:-5432}"
-    # remove automatic restart so the container exits with pytest result
-    restart: "no"
-    # no ports exposed; it's a transient runner
-    tty: true
+      DB_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-energy}
+      PYTHONFAULTHANDLER: 1
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-energy}    # volumes:
+    #   - ../:/app:cached
 
 volumes:
   energy_pgdata:

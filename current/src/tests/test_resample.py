@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import pytest
 
-from helperfunctions import resample_to_30min, Agg 
+from core.helperfunctions import resample_to_30min, Agg 
 
 TZ = "Australia/Melbourne"
 

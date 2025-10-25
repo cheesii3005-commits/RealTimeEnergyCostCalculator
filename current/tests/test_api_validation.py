@@ -1,6 +1,6 @@
 import pytest
-from api.main import validate_calculation_ast
-from core.safe_eval import ALLOWED_VAR_NAMES, DEFAULT_FUNCTIONS
+from src.api.main import validate_calculation_ast
+from src.core.safe_eval import ALLOWED_VAR_NAMES, DEFAULT_FUNCTIONS
 
 def test_validate_known_allowed_names():
     # build expression using some of the real allowed names

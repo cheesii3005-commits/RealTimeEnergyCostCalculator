@@ -1,5 +1,5 @@
 import pandas as pd
-from helperfunctions import assign_time_band
+from core.helperfunctions import assign_time_band
 
 def test_assign_time_band_summer_winter_boundary():
     # Create a DataFrame that spans the summer/winter boundary
