@@ -14,72 +14,93 @@ logic where rolling windows are applied. Here we focus on mapping
 timestamps to simple usage categories like ``peak``, ``offpeak`` and
 ``shoulder``.
 """
+# robust assign_band replacement — paste into core/services/timeband.py
 
-from datetime import datetime, date
-from typing import Dict, Any
+from datetime import datetime, time
+import logging
 
+logger = logging.getLogger("calc")
 
-def _in_date_ranges(ts_date: date, date_ranges: list) -> bool:
-    """Return True if ts_date falls within any of the provided date ranges.
+_DAY_ALIASES = {
+    "mon": "mon", "monday": "mon",
+    "tue": "tue", "tues": "tue", "tuesday": "tue",
+    "wed": "wed", "wednesday": "wed",
+    "thu": "thu", "thurs": "thu", "thursday": "thu",
+    "fri": "fri", "friday": "fri",
+    "sat": "sat", "saturday": "sat",
+    "sun": "sun", "sunday": "sun",
+    "all": "all"
+}
+_WEEKDAY_IDX_TO_ALIAS = {0: "mon", 1: "tue", 2: "wed", 3: "thu", 4: "fri", 5: "sat", 6: "sun"}
 
-    Each date range should have ``from`` and ``to`` keys formatted
-    ``YYYY-MM-DD``. The check is inclusive.
+def _parse_hhmm(s: str) -> time:
+    hh, mm = (s or "00:00").split(":")
+    return time(int(hh), int(mm))
+
+def _in_interval_half_open(sec: int, fsec: int, tsec: int) -> bool:
+    """Check if sec is in [fsec, tsec) range. Handles wrap-around."""
+    if fsec <= tsec:
+        return (sec >= fsec) and (sec < tsec)
+    # wrap-around (e.g. 22:00 -> 03:00)
+    return (sec >= fsec) or (sec < tsec)
+
+def assign_band(ts: datetime, canonical: dict) -> str | None:
     """
-    for r in date_ranges:
+    Assign a band id for a local naive datetime `ts`. Returns band.id or None.
+    Uses half-open intervals [from, to) so boundaries don't overlap.
+    Preference: day-specific bands (not 'all') chosen over 'all'; then smallest total span.
+    """
+    if ts is None or canonical is None:
+        return None
+    bands = canonical.get("time_bands") or canonical.get("timeBands") or []
+    if not bands:
+        return None
+
+    weekday = _WEEKDAY_IDX_TO_ALIAS[ts.weekday()]
+    sec = ts.hour * 3600 + ts.minute * 60 + ts.second
+
+    matches = []
+    for idx, band in enumerate(bands):
         try:
-            frm = datetime.strptime(r.get("from"), "%Y-%m-%d").date()
-            to = datetime.strptime(r.get("to"), "%Y-%m-%d").date()
-            if frm <= ts_date <= to:
-                return True
+            band_id = band.get("id")
+            days = band.get("days", ["all"])
+            # normalize days
+            days_norm = []
+            for d in days:
+                dstr = str(d).strip().lower()
+                days_norm.append(_DAY_ALIASES.get(dstr, dstr[:3]))
+            # day applicable?
+            if "all" not in days_norm and weekday not in days_norm:
+                continue
+            # collect times list (if absent => full day)
+            times = band.get("times") or [{"from": "00:00", "to": "23:59"}]
+            matched = False
+            total_span = 0
+            for tbuf in times:
+                f = _parse_hhmm(tbuf.get("from", "00:00"))
+                t = _parse_hhmm(tbuf.get("to", "23:59"))
+                fsec = f.hour * 3600 + f.minute * 60 + f.second
+                # treat "23:59" as 24:00 for exclusive end (so interval includes 23:59 minute)
+                if t.hour == 23 and t.minute == 59 and t.second == 0:
+                    # end exclusive value = 24*3600 (midnight next day)
+                    tsec = 24 * 3600
+                else:
+                    tsec = t.hour * 3600 + t.minute * 60 + t.second
+                span = (tsec - fsec) if fsec <= tsec else (24*3600 - (fsec - tsec))
+                total_span += span
+                if _in_interval_half_open(sec, fsec, tsec % (24*3600)):
+                    matched = True
+                    break
+            if matched:
+                specific = 0 if "all" in days_norm else 1
+                matches.append({"id": band_id, "specific": specific, "span": total_span, "idx": idx})
         except Exception:
-            # If parsing fails, skip that range
+            logger.exception("timeband evaluation error for band: %s", band)
             continue
-    return False
 
+    if not matches:
+        return None
 
-def assign_band(ts: datetime, canonical: Dict[str, Any]) -> str:
-    """Assign a time band ID to a timestamp based on the canonical tariff.
-
-    Parameters
-    ----------
-    ts : datetime
-        The timestamp of a meter reading.
-    canonical : dict
-        The canonical tariff JSON containing ``time_bands`` definitions.
-
-    Returns
-    -------
-    str
-        The ``id`` of the first matching time band, or ``"off_peak"`` if
-        none match.
-    """
-    ts_date = ts.date()
-    day_abbr = ts.strftime("%a").lower()[:3]  # e.g. 'mon', 'tue'
-    time_str = ts.strftime("%H:%M")
-    for band in canonical.get("time_bands", []):
-        # Validate date ranges if present
-        date_ranges = band.get("date_ranges")
-        if date_ranges:
-            if not _in_date_ranges(ts_date, date_ranges):
-                continue
-        # Normalize days to lower-case
-        days_list = [d.lower() for d in band.get("days", [])]
-        # If 'all' is specified, it applies every day
-        if 'all' not in days_list and day_abbr not in days_list:
-            continue
-        # Check time spans
-        for span in band.get("times", []):
-            start_time = span.get("from")
-            end_time = span.get("to")
-            if start_time is None or end_time is None:
-                continue
-            # Compare HH:MM strings lexicographically
-            # Handle special case where end_time is "23:59" - include readings at 23:59
-            if end_time == "23:59":
-                if start_time <= time_str <= end_time:
-                    return band.get("id", "off_peak")
-            else:
-                if start_time <= time_str < end_time:
-                    return band.get("id", "off_peak")
-    # Default band if none matched
-    return "off_peak"
+    # Sort: prefer specific (1) over generic (0); then smaller span; then declared order
+    matches.sort(key=lambda m: (-m["specific"], m["span"], m["idx"]))
+    return matches[0]["id"]

@@ -21,3 +21,7 @@ def test_assign_time_band_summer_winter_boundary():
     assert out.loc["2025-04-01 08:00", "time_band"] == "Peak", "April 1 08:00 should be Peak (winter)"
     assert out.loc["2025-04-01 14:00", "time_band"] == "Shoulder", "April 1 14:00 should be Shoulder (winter)"
     assert out.loc["2025-04-01 23:30", "time_band"] == "Off-Peak", "April 1 23:30 should be Off-Peak"
+
+
+
+    

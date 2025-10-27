@@ -38,6 +38,7 @@ import math
 import ast
 import calendar
 import logging
+from logging import FileHandler, StreamHandler, Formatter
 from typing import Dict, Any, Optional, Callable, Tuple
 
 from sqlalchemy import select, and_
@@ -46,16 +47,33 @@ from sqlalchemy.orm import Session
 from ..models import TariffVersion, MeterReading, CalcRun
 from .timeband import assign_band
 
-# Set up logging
-logging.basicConfig(
-    level=logging.DEBUG,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler('calc_debug.log'),
-        logging.StreamHandler()
-    ]
-)
-logger = logging.getLogger(__name__)
+import os
+
+LOG_DIR = os.environ.get("CALC_LOG_DIR") or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "logs"))
+os.makedirs(LOG_DIR, exist_ok=True)
+logfile = os.path.join(LOG_DIR, "calc_debug.log")
+
+# configure module logger explicitly
+logger = logging.getLogger("calc")   # stable, module-independent name
+logger.setLevel(logging.DEBUG)
+# remove any existing handlers (avoid duplicates)
+for h in list(logger.handlers):
+    logger.removeHandler(h)
+
+fh = FileHandler(logfile, mode='a')
+fh.setLevel(logging.DEBUG)
+fh.setFormatter(Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+logger.addHandler(fh)
+
+sh = StreamHandler()
+sh.setLevel(logging.INFO)
+sh.setFormatter(Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s'))
+logger.addHandler(sh)
+
+logger.propagate = False   # keep control of formatting/handlers
+logger.info("calc logger initialized, logging to %s", logfile)
+logger.info("calc.py loaded from: %s", __file__)
+
 
 def _to_number(val):
     """Convert Decimal or SQLAlchemy numeric to float, or return numeric as-is.
@@ -122,20 +140,6 @@ def _build_expr_variables(base_vars: dict) -> dict:
         v_clean["offpeak"] = v_clean["off_peak_usage"]
     if "shoulder_usage" in v_clean and "shoulder" not in v_clean:
         v_clean["shoulder"] = v_clean["shoulder_usage"]
-        
-    if getattr(base_vars, "kva_demand", None) is not None:
-        kva_value = float(base_vars.kva_demand)
-        max_kva = max(max_kva, kva_value)
-        incentive_kva = max(incentive_kva, kva_value)
-
-    # If meter reading includes recorded KW, capture it as well.
-    if getattr(base_vars, "kw", None) is not None:
-        try:
-            kw_val = float(base_vars.kw)
-            max_kw = max(max_kw, kw_val)
-        except Exception:
-            # ignore non-numeric kw entries
-            pass
     
     for opt in ("usage_controlled", "usage_manually_measured", "usage_all", "usage_total"):
         if opt in base_vars and opt not in v_clean:
@@ -295,42 +299,136 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
     
     time_bands = canonical.get("time_bands", [])
 
-    # The database stores timestamps in Melbourne time (no timezone info)
-    # So we just need to remove the timezone info from the input timestamps
-    LOCAL_TZ = ZoneInfo("Australia/Melbourne")
-    def _to_local_naive(dt):
+    tz_name = canonical.get("timezone") or canonical.get("time_zones") or "Australia/Melbourne"
+    LOCAL_TZ = ZoneInfo(tz_name)
+
+    def to_local_naive_from_input(dt):
+        """Convert input dt (maybe aware) to tariff local naive wall-time."""
         if dt is None:
             return None
-        # If dt is timezone-aware, convert to local tz then drop tzinfo.
-        if dt.tzinfo is not None:
-            dt_local = dt.astimezone(LOCAL_TZ).replace(tzinfo=None)
-            logger.info("Converted aware dt to local naive: %s -> %s", dt, dt_local)
-            return dt_local
-        # If dt is naive, assume it's already local wall time
-        return dt
+        if dt.tzinfo is None:
+            # already naive: assume it's tariff local wall time
+            return dt
+        # aware -> convert to tariff local -> drop tzinfo
+        return dt.astimezone(LOCAL_TZ).replace(tzinfo=None)
 
-    start_local = _to_local_naive(start)
-    end_local = _to_local_naive(end)
+    # Convert API inputs into tariff-local naive datetimes (to match 'timestamp without time zone' DB)
+    start_local_naive = to_local_naive_from_input(start)
+    end_local_naive   = to_local_naive_from_input(end)
 
-    # Fetch meter readings for the period
+    logger.info("Querying DB using naive-local bounds: %s -> %s (tz=%s)", start_local_naive, end_local_naive, LOCAL_TZ)
+
+    logger.info("TARIFF timezone=%s, time_bands_count=%d", tz_name, len(time_bands))
+    if len(time_bands) > 0:
+        logger.info("time_bands[0]=%s", time_bands[0])
+    # show up to first 50 readings and assigned band
+
+
+    # Query DB by naive-local bounds (this matches timestamp WITHOUT time zone columns)
     readings = db.execute(
         select(MeterReading).where(
             MeterReading.customer_id == customer_id,
-            MeterReading.timestamp >= start_local,
-            MeterReading.timestamp < end_local
+            MeterReading.timestamp >= start_local_naive,
+            MeterReading.timestamp < end_local_naive
         ).order_by(MeterReading.timestamp.asc())
     ).scalars().all()
 
-    for sample in readings[:20]:
-        try:
-            band_id = assign_band(sample.timestamp, canonical)
-        except Exception as e:
-            band_id = f"assign_error: {e}"
-        logger.debug("SAMPLE_READING ts=%s kWh=%s band=%s", sample.timestamp, getattr(sample, "kwh_used", None), band_id)
+    if len(readings) == 0:
+        logger.info("No readings using converted bounds — trying treating request timestamps as local-naive (drop tz info).")
+        # fallback: treat original start/end as naive local wall time (i.e. drop tzinfo without conversion)
+        if start.tzinfo is not None:
+            start_local_naive = start.replace(tzinfo=None)
+        if end.tzinfo is not None:
+            end_local_naive = end.replace(tzinfo=None)
+        readings = db.execute(
+            select(MeterReading).where(
+                MeterReading.customer_id == customer_id,
+                MeterReading.timestamp >= start_local_naive,
+                MeterReading.timestamp < end_local_naive
+            ).order_by(MeterReading.timestamp.asc())
+        ).scalars().all()
+        if readings:
+            logger.warning("Found %d readings using fallback naive-local bounds (client-provided offset may be wrong).", len(readings))
 
-    # Compute days in period (inclusive of start date but not end date)
-    # changes: added 1 for inclusive counting of days
-    days = max(1, (end_local.date() - start_local.date()).days + 1)
+
+    # If nothing found, fallback to naive-local comparison (legacy timestamp without timezone)
+    if len(readings) == 0:
+        logger.info("No readings found with UTC-aware bounds; trying naive-local fallback")
+        readings = db.execute(
+            select(MeterReading).where(
+                MeterReading.customer_id == customer_id,
+                MeterReading.timestamp >= start_local_naive,
+                MeterReading.timestamp < end_local_naive
+            ).order_by(MeterReading.timestamp.asc())
+        ).scalars().all()
+        if len(readings) > 0:
+            logger.warning("Found %d readings using naive-local fallback (legacy DB timestamps)", len(readings))
+
+    # Log a quick summary of reading times to help debugging
+    if len(readings) > 0:
+        first_ts = readings[0].timestamp
+        last_ts = readings[-1].timestamp
+        logger.info("Found %d readings: first=%s last=%s (first.tz=%s)", len(readings), first_ts, last_ts, getattr(first_ts, "tzinfo", None))
+    else:
+        logger.info("No meter readings returned for customer %s period %s -> %s", customer_id, start, end)
+
+    for r in readings[:50]:
+        ts = r.timestamp
+        if getattr(ts, "tzinfo", None) is None:
+            local_naive = ts
+            local_aware = ts.replace(tzinfo=LOCAL_TZ)
+        else:
+            local_aware = ts.astimezone(LOCAL_TZ)
+            local_naive = local_aware.replace(tzinfo=None)
+        try:
+            band_naive = assign_band(local_naive, canonical)
+        except Exception as e:
+            band_naive = f"assign_naive_error: {e}"
+        try:
+            band_aware = assign_band(local_aware, canonical)
+        except Exception as e:
+            band_aware = f"assign_aware_error: {e}"
+        logger.debug("DBG_READING id=%s stored=%s tzinfo=%s local_naive=%s local_aware=%s band_naive=%s band_aware=%s",
+                    getattr(r, "id", None),
+                    ts, getattr(ts, "tzinfo", None),
+                    getattr(local_naive, "isoformat", lambda: str(local_naive))(),
+                    getattr(local_aware, "isoformat", lambda: str(local_aware))(),
+                    band_naive, band_aware)
+
+    if start_local_naive is None or end_local_naive is None:
+        # fallback to one day
+        days = 1
+    else:
+        elapsed_seconds = (end_local_naive - start_local_naive).total_seconds()
+        # protect against negative or zero spans
+        if elapsed_seconds <= 0:
+            days = 1
+        else:
+            # keep previous behaviour (ceil to ensure partial days count)
+            days = max(1, int(math.ceil(elapsed_seconds / 86400.0)))
+
+    logger.info("Billing period days=%d", days)
+
+    # DEBUG: show first N assignments
+    for i, sample in enumerate(readings[:48]):
+        try:
+            ts = sample.timestamp
+            # Convert to local naive used by assign_band (matching your existing logic)
+            if getattr(ts, "tzinfo", None) is None:
+                local_ts = ts
+            else:
+                local_ts = ts.astimezone(LOCAL_TZ).replace(tzinfo=None)
+            band = assign_band(local_ts, canonical)
+        except Exception as e:
+            band = f"err:{e}"
+        logger.info("DBG sample id=%s stored=%s local_ts=%s -> band=%s kwh=%s",
+                    getattr(sample, "id", None), ts, local_ts, band, getattr(sample, "kwh_used", None))
+
+
+
+    # If later code expects start_local / end_local variables, provide them from the naive local forms
+    start_local = start_local_naive
+    end_local = end_local_naive
 
     # Aggregate usage (kWh) by band and track kVA demand
     total_usage: float = 0.0
@@ -365,19 +463,26 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
                 # ignore non-numeric kw entries
                 pass
 
-        
-        band_id = assign_band(r.timestamp, canonical)
+        ts = r.timestamp
+        if getattr(ts, "tzinfo", None) is None:
+            # assume stored as local naive wall-time
+            local_ts = ts
+        else:
+            local_ts = ts.astimezone(LOCAL_TZ).replace(tzinfo=None)
+        band_id = assign_band(local_ts, canonical)
         b = (band_id or '').lower()
 
         # Robust classification: check for keywords inside the band id
         # common patterns in canonical tariffs: 'peak', 'shoulder', 'offpeak', 'off', 'all'
-        if 'peak' in b:
-            peak_usage += float(r.kwh_used)
-        elif 'shoulder' in b:
-            shoulder_usage += float(r.kwh_used)
-        elif 'off' in b or b == 'all' or 'idle' in b:
-            # 'off' will match 'offpeak' and 'off_peak'; 'all' explicitly maps to off-peak default
+        if 'offpeak' in b or 'off' in b or b == 'all' or 'idle' in b:
+            # Check for the full 'offpeak' or 'off' keyword first
             off_peak_usage += float(r.kwh_used)
+        elif 'shoulder' in b:
+            # Check for shoulder
+            shoulder_usage += float(r.kwh_used)
+        elif 'peak' in b:
+            # Check for any remaining bands that contain 'peak' (e.g., 'super_peak' or 'peak')
+            peak_usage += float(r.kwh_used)
         else:
             # Unknown band label — treat as off-peak but log for later audit
             logger.debug("Unrecognized band '%s' for timestamp %s; treating as off-peak", band_id, r.timestamp)
