@@ -1,5 +1,12 @@
 import pytest
-from core.services.calc import _evaluate_expression
+import os
+import sys
+THIS_DIR = os.path.dirname(__file__)
+PROJECT_ROOT = os.path.abspath(os.path.join(THIS_DIR, ".."))
+
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+from src.core.services.calc import _evaluate_expression
 from math import isclose
 from typing import Dict, Any, Optional, Tuple
 

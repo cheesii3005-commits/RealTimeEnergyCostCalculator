@@ -19,7 +19,7 @@ PROJECT_SRC = os.path.abspath(os.path.join(THIS_DIR, "..", ".."))
 if PROJECT_SRC not in sys.path:
     sys.path.insert(0, PROJECT_SRC)
 
-from core.safe_eval import (
+from ..src.core.safe_eval import (
     safe_eval,
     DEFAULT_FUNCTIONS,
     UnsafeExpression,

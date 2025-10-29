@@ -29,7 +29,7 @@ Usage variables available for expressions:
 
 The engine persists a summary in calc_runs table via upsert_calc_run.
 """
-from core.safe_eval import safe_eval as safe_eval_core, UnsafeExpression as UnsafeExpr
+from ..safe_eval import safe_eval as safe_eval_core, UnsafeExpression as UnsafeExpr
 from decimal import Decimal
 import numbers
 from datetime import datetime, date, timezone, timedelta
