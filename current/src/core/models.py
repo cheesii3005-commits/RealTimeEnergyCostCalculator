@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, Text, Date, DateTime, Numeric, ForeignKey, JSON
 from sqlalchemy.orm import declarative_base, relationship
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import text
 
 Base = declarative_base()
 
@@ -8,7 +9,8 @@ class Region(Base):
     __tablename__ = "region"
     id = Column(Integer, primary_key=True)
     name = Column(Text, nullable=False)
-    loss_factor = Column(Numeric(6,4))
+    # SQL defines DEFAULT 1.0000
+    loss_factor = Column(Numeric(6,4), server_default=text("1.0000"))
 
     customers = relationship("Customer", back_populates="region")
     tariff_plans = relationship("TariffPlan", back_populates="region")
@@ -31,7 +33,8 @@ class TariffPlan(Base):
     name = Column(Text, nullable=False)
     region_id = Column(Integer, ForeignKey("region.id", ondelete="CASCADE"))
     description = Column(Text)
-    created_at = Column(DateTime)
+    # SQL: created_at TIMESTAMP DEFAULT now()
+    created_at = Column(DateTime, server_default=text("now()"))
 
     region = relationship("Region", back_populates="tariff_plans")
     versions = relationship("TariffVersion", back_populates="plan")
@@ -41,14 +44,17 @@ class TariffVersion(Base):
     id = Column(Integer, primary_key=True)
     tariff_plan_id = Column(Integer, ForeignKey("tariff_plan.id", ondelete="CASCADE"), nullable=False)
     canonical_json = Column(JSONB, nullable=False)
-    version = Column(Integer, nullable=False)
+    # SQL has DEFAULT 1
+    version = Column(Integer, nullable=False, server_default=text("1"))
     uploaded_by = Column(Text, nullable=False)
     effective_from = Column(Date, nullable=False)
     effective_to = Column(Date)
-    created_at = Column(DateTime)
+    # SQL: created_at TIMESTAMP DEFAULT now()
+    created_at = Column(DateTime, server_default=text("now()"))
 
     plan = relationship("TariffPlan", back_populates="versions")
     calc_runs = relationship("CalcRun", back_populates="tariff_version")
+
 
 class MarketOpFee(Base):
     __tablename__ = "market_op_fees"
@@ -75,10 +81,13 @@ class CalcRun(Base):
     id = Column(Integer, primary_key=True)
     tariff_version_id = Column(Integer, ForeignKey("tariff_versions.id", ondelete="CASCADE"), nullable=False)
     customer_id = Column(Integer, ForeignKey("customer.id", ondelete="CASCADE"), nullable=False)
-    started_at = Column(DateTime)
+    # SQL: started_at TIMESTAMP DEFAULT now()
+    started_at = Column(DateTime, server_default=text("now()"))
     finished_at = Column(DateTime)
     status = Column(Text)
     result_summary_json = Column(JSONB)  # will store breakdown and checksum
+    # SQL contains checksum TEXT
+    checksum = Column(Text)
 
     tariff_version = relationship("TariffVersion", back_populates="calc_runs")
     customer = relationship("Customer", back_populates="calc_runs")

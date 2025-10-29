@@ -2,6 +2,7 @@ import pandas as pd
 from enum import Enum
 import math
 import calendar
+from typing import Any
 
 class Agg(str, Enum):
     MAX = "max"
@@ -97,7 +98,7 @@ def get_incentive_kva(
     # Grab the KVA column and ensure it's float
     kva_series = df[kva_column].astype(float)
     
-    # Resample to 1 min intervals with forward-fil capped at 5 minutes
+    # Resample to 1 min intervals with forward-fill capped at 5 minutes
     kva_1min = kva_series.resample("1T").mean().ffill(limit=5)
 
     # rolling average over the specified window
@@ -115,3 +116,41 @@ def get_incentive_kva(
         raise ValueError(f"Unsupported demand_agg: {demand_agg}")
 
 ############################ ## End of Incentive KVA Calculation ###########################
+
+# -------------------------------------------------------------------------
+# Compatibility shim: expose names the rest of the codebase / tests expect.
+# - Some modules/tests import `assign_time_band` from core.helperfunctions.
+# - Historically the function lived in core.services.timeband as `assign_band` or `assign_time_band`.
+# This section will try to import and alias those names so imports succeed.
+# -------------------------------------------------------------------------
+_assign_time_band = None
+try:
+    # prefer canonical import if your code base exposes assign_time_band in services.timeband
+    from core.services.timeband import assign_time_band as _func  # type: ignore
+    _assign_time_band = _func
+except Exception:
+    try:
+        # fallback to older name assign_band
+        from core.services.timeband import assign_band as _func  # type: ignore
+        _assign_time_band = _func
+    except Exception:
+        _assign_time_band = None
+
+if _assign_time_band is not None:
+    # expose the expected name
+    assign_time_band = _assign_time_band
+else:
+    # define a clear error-raising stub so import succeeds but tests show a clear message if used
+    def assign_time_band(*args, **kwargs):
+        raise RuntimeError(
+            "assign_time_band is not available: ensure core.services.timeband defines "
+            "assign_time_band or assign_band and that 'current/src' is on PYTHONPATH."
+        )
+
+# Export the public API
+__all__ = [
+    "Agg",
+    "resample_to_30min",
+    "get_incentive_kva",
+    "assign_time_band",
+]

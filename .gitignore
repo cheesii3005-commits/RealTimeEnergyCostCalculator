@@ -51,6 +51,8 @@ out/
 *.tmp
 *.swp
 *.swo
+*.backup
+*.dump
 
 # OS
 .DS_Store
