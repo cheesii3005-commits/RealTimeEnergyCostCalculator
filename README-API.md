@@ -1,43 +1,85 @@
+## Energy Cost Calculator API
 
-# Thin API v2 (shared core, existing schema unchanged)
+### Overview
+- FastAPI service to validate tariffs, upload tariffs, calculate bills, and fetch latest bills.
+- Uses existing DB schema. Results are stored in `calc_runs.result_summary_json`.
 
-**What this is**
-- A *thin, purposeful* FastAPI service that uses shared core models/services.
-- **No schema changes**. We persist results in `calc_runs.result_summary_json`.
-- Component IDs are preserved from `tariff_versions.canonical_json.components[].id`.
-
-## Structure
-- `current/src/core/database.py` – engine & session (`DATABASE_URL`)
-- `current/src/core/models.py` – SQLAlchemy models *matching your existing schema*
-- `current/src/core/services/` – business logic
-  - `timeband.py` – matches timestamps to `time_bands`
-  - `checksum.py` – hashes tariff JSON + readings + window
-  - `calc.py` – `calculate_bill(...)` + `upsert_calc_run(...)`
-
-- `current/src/api_v2/main_v2.py` – thin API
-  - `POST /bills/calculate-and-store` – compute & store (idempotent via checksum); returns `{ total_cost, breakdown }`
-  - `GET /customers/{id}/bills?start=&end=&tariff_version_id=` – returns last stored result or computes if missing
-
-- `examples/portal-demo/index.html` – tiny portal page to test
-
-## Running
+### Run the API
 ```bash
-export DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/energy
-cd current/src/api_v2
-uvicorn main_v2:app --reload
-# Open examples/portal-demo/index.html in a browser (serving it with any static server)
+export DATABASE_URL=postgresql+psycopg2://USER:PASS@HOST:PORT/DB
+cd current/src/api
+uvicorn main:app --reload
+# Swagger UI: http://localhost:8000/docs
 ```
 
-## Assumptions
-- Your existing tables include: `region`, `customer`, `tariff_plan`, `tariff_versions (JSONB canonical_json)`, `market_op_fees`, `meter_reading`, `calc_runs (result_summary_json JSONB)`, `invoice`.
-- We **do not** modify SQL schema. We store calculation results and metadata (checksum, window) in `calc_runs.result_summary_json`.
-- **Effective tariff version** is supplied by the caller (we accept `tariff_version_id`). If you want the API to *resolve* the correct version by date, we can add that helper without changing schema.
-- Component IDs come from `canonical_json.components[].id` and appear unchanged in the breakdown keys.
-- Units/rates are read from `rate_schedule[0].value` (cents-based); extend as needed for block/seasonal rates.
-- Time-of-use matching reads `canonical_json.time_bands` with `days` + `times` (`from`/`to` in `HH:MM`).
+### Endpoints
 
-## Extending
-- Add `usage_demand` (kW demand windows) or block pricing by enhancing `calc.py` only.
-- Add auth/tenancy to endpoints.
-- If you later want granular invoice line items, we can use `invoice` plus a new breakdown table—but **not done here** per your “no schema change” requirement.
+#### POST `/validate`
+Validate a tariff JSON against schema + extra semantic checks.
+- Returns `{ valid: true }` or `{ valid: false, errors: [...] }`.
+
+Example:
+```bash
+curl -sS -X POST http://localhost:8000/validate \
+  -H 'Content-Type: application/json' \
+  -d @current/docs/tariff_schema.json | jq
+```
+
+#### POST `/upload-tariff`
+Validate then persist a tariff as a `TariffVersion`.
+- Body: tariff JSON (matching `docker/tariff_schema.json`).
+- Response: `{ success, tariff_version_id, message }`.
+
+Example:
+```bash
+curl -sS -X POST http://localhost:8000/upload-tariff \
+  -H 'Content-Type: application/json' \
+  -d @current/tariffs/shell-2024-04-01.json | jq
+```
+
+#### POST `/calculate`
+Compute a bill for a customer and store the result (idempotent via checksum unless `force=true`).
+- Body JSON:
+  - `customer_id` (int)
+  - `tariff_version_id` (int)
+  - `start` (ISO datetime)
+  - `end` (ISO datetime)
+  - `force` (bool, optional)
+- Response: `{ calc_run_id, total_cost, breakdown, units, ... }`
+
+Example:
+```bash
+curl -sS -X POST http://localhost:8000/calculate \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "customer_id": 1,
+    "tariff_version_id": 10,
+    "start": "2023-08-01T00:00:00",
+    "end":   "2023-08-31T23:59:59",
+    "force": false
+  }' | jq
+```
+
+#### GET `/customers/{customer_id}/bills?tariff_version_id=...`
+Fetch the most recent stored bill for the customer/tariff.
+- Query: `tariff_version_id` (required)
+- Response: `{ calc_run_id, customer_id, tariff_version_id, calculated_at, ...result }`
+
+Example:
+```bash
+curl -sS "http://localhost:8000/customers/1/bills?tariff_version_id=10" | jq
+```
+
+### Calculation (high-level)
+- Reads meter data for `[start, end)` and aggregates usage: `total`, `peak`, `off_peak`, `shoulder`.
+- Applies tariff components with tiered `rate_schedule` and `unit` conversion:
+  - Supports units like `c/kWh`, `c/day`, `$/kVA/Mth`, `$/meter/year` (cents → dollars; month/year prorated by days).
+- Safe expression evaluation per component using variables:
+  - `total_usage`, `peak_usage`, `off_peak_usage`, `shoulder_usage`, `max_kva`, `incentive_kva`, `rate`, `loss_factor`, `days`.
+- Produces `{ total_cost, breakdown{ component_id: { units_used, unit_label, cost, debug } }, units: 'AUD' }`.
+
+### Notes
+- CORS allows `http://localhost:3000` by default.
+- Tariff validation uses `docker/tariff_schema.json` (fallback `current/docs/tariff_schema.json`).
+- `force=true` on `/calculate` creates a new calc run even if checksum matches.
 
