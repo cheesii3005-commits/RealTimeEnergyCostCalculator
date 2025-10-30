@@ -1,5 +1,5 @@
 import pytest
-from core.system_api_module import process_period
+from ..core.system_api_module import process_period
 
 
 @pytest.fixture
@@ -10,7 +10,6 @@ def period_inputs():
         "end": "2025-01-02",
         "tariff": "T1"
     }
-
 
 def test_process_period(period_inputs):
     result = process_period(**period_inputs)

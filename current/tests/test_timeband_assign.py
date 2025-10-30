@@ -1,7 +1,7 @@
 # tests/test_timeband_assign.py
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
-from core.services.timeband import assign_band
+from src.core.services.timeband import assign_band
 import json
 
 # load sample canonical tariff (the Shell one)
