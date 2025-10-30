@@ -22,7 +22,7 @@ Example:
 ```bash
 curl -sS -X POST http://localhost:8000/validate \
   -H 'Content-Type: application/json' \
-  -d @current/docs/tariff_schema.json | jq
+  -d @current/tariffs/shell-2024-04-01.json | jq
 ```
 
 #### POST `/upload-tariff`
