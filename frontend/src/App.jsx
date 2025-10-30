@@ -1,6 +1,6 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 
-import Home from './pages/home';
+import Home from './pages/Home';
 import DataUpload from './pages/DataUpload';
 import ProcessData from './pages/ProcessData';
 import Analysis from './pages/Analysis';

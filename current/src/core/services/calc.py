@@ -662,7 +662,8 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
             'units_used': round(units_used, 4) if isinstance(units_used, float) else int(units_used),
             'unit_label': unit_label,
             'cost': round(cost_float, 4),
-            'debug': debug_info
+            'debug': debug_info,
+            'label': comp.get('label') or comp_id
         }
         if err is not None:
             comp_entry['debug']['error'] = err

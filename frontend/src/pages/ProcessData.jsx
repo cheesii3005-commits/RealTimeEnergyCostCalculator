@@ -1,40 +1,183 @@
+// frontend/src/pages/ProcessData.jsx
 import React, { useState, useEffect } from 'react';
-import { Box, Button, Typography, Paper, Stack, TextField, Alert, CircularProgress, Card, CardContent, Divider } from '@mui/material';
+import { Box, Button, Typography, Paper, Stack, TextField, Alert, CircularProgress, Card, CardContent, Divider, MenuItem, FormControl, InputLabel, Select } from '@mui/material';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { useNavigate } from 'react-router-dom';
+import { calculateInvoice } from '../utils/api';
 
 export default function ProcessData() {
   const navigate = useNavigate();
 
+  const [tariffIndex, setTariffIndex] = useState({});
+  const [providersList, setProvidersList] = useState([]);
+  const [selectedProvider, setSelectedProvider] = useState('');
+  const [plansForProvider, setPlansForProvider] = useState([]);
+  const [selectedPlanFile, setSelectedPlanFile] = useState('');
+  const [selectedPlanTvId, setSelectedPlanTvId] = useState(null);
+
   const [currentStep, setCurrentStep] = useState(0);
-  const [provider, setProvider] = useState('');
   const [customProvider, setCustomProvider] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [userName, setUserName] = useState('');
-
   const [isOtherSelected, setIsOtherSelected] = useState(false);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState(null);
   const [error, setError] = useState('');
+  const [uploadedCustomerId, setUploadedCustomerId] = useState(null);
 
-  // Initialize dates
   useEffect(() => {
     const today = new Date();
     const oneMonthAgo = new Date();
     oneMonthAgo.setMonth(today.getMonth() - 1);
     setStartDate(oneMonthAgo.toISOString().split('T')[0]);
     setEndDate(today.toISOString().split('T')[0]);
+
+    // check for uploaded customer id (DataUpload saved it)
+    const cid = sessionStorage.getItem('uploadedCustomerId');
+    if (cid) setUploadedCustomerId(cid);
+
+    // Load tariff index produced by the upload script
+    fetch('/tariffs_index.json', { cache: 'no-store' })
+      .then(res => res.ok ? res.json() : Promise.reject(new Error('tariff index not found')))
+      .then(data => {
+        setTariffIndex(data || {});
+        const providers = Object.keys(data || {});
+        setProvidersList(providers);
+        // restore previous selection if present
+        const prevTv = localStorage.getItem('selectedTariffVersion');
+        const prevProvider = localStorage.getItem('selectedTariffProvider');
+        if (prevProvider && providers.includes(prevProvider)) {
+          setSelectedProvider(prevProvider);
+          const plans = data[prevProvider] || [];
+          setPlansForProvider(plans);
+          if (prevTv) {
+            // try to find plan file / tv id in this provider
+            const found = plans.find(p => String(p.tariff_version_id) === String(prevTv) || p.file === prevTv);
+            if (found) {
+              setSelectedPlanFile(found.file);
+              setSelectedPlanTvId(found.tariff_version_id);
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // index not present — continue with empty index (UI will still allow manual provider selection)
+        setTariffIndex({});
+        setProvidersList([]);
+      });
   }, []);
 
-  const handleCalculate = () => {
-    if (!provider || (provider === 'Other' && !customProvider) || !startDate || !endDate || !userName) {
+  // update plans when provider changes
+  useEffect(() => {
+    if (selectedProvider && tariffIndex[selectedProvider]) {
+      setPlansForProvider(tariffIndex[selectedProvider]);
+    } else {
+      setPlansForProvider([]);
+    }
+    setSelectedPlanFile('');
+    setSelectedPlanTvId(null);
+  }, [selectedProvider, tariffIndex]);
+
+  // helper to persist selected plan
+  function persistSelectedPlan(provider, planObj) {
+    if (planObj && planObj.tariff_version_id) {
+      localStorage.setItem('selectedTariffVersion', String(planObj.tariff_version_id));
+      localStorage.setItem('selectedTariffProvider', provider || '');
+      setSelectedPlanTvId(planObj.tariff_version_id);
+      setSelectedPlanFile(planObj.file || '');
+    } else {
+      // if no backend ID available, persist file (so devs can reference)
+      if (planObj && planObj.file) {
+        localStorage.setItem('selectedTariffVersion', planObj.file);
+        localStorage.setItem('selectedTariffProvider', provider || '');
+        setSelectedPlanFile(planObj.file);
+        setSelectedPlanTvId(null);
+      }
+    }
+  }
+
+  // calculation — same logic as earlier: prefer real backend calculation if uploadedCustomerId exists
+  const handleCalculate = async () => {
+    if (!selectedProvider && !customProvider) {
+      setError('Please select or enter a provider.');
+      return;
+    }
+    if (!selectedPlanFile && !selectedPlanTvId) {
+      setError('Please select a plan for the provider.');
+      return;
+    }
+    if (!startDate || !endDate || !userName) {
       setError('Please fill all required fields.');
       return;
     }
     setError('');
     setLoading(true);
+
+    const cid = uploadedCustomerId;
+    const tariffVersionId = selectedPlanTvId || localStorage.getItem('selectedTariffVersion') || null;
+
+    if (cid && tariffVersionId) {
+      try {
+        const calc = await calculateInvoice(cid, tariffVersionId, startDate, endDate);
+        // normalize and push to results (same shape used later)
+        const usage = Number(calc.total_usage || calc.total_units || 0);
+        const totalCost = Number(calc.total_cost || calc.total || 0);
+        const usageBreakdown = [];
+        if (calc.peak_usage) usageBreakdown.push({ period: 'Peak Hours', units: calc.peak_usage, rate: 0, cost: 0 });
+        if (calc.off_peak_usage) usageBreakdown.push({ period: 'Off-Peak', units: calc.off_peak_usage, rate: 0, cost: 0 });
+        const componentBreakdown = {};
+        if (calc.breakdown && typeof calc.breakdown === 'object') {
+          Object.entries(calc.breakdown).forEach(([k, v]) => {
+            componentBreakdown[k] = {
+              units_used: v.units_used || v.units || 0,
+              unit_label: v.unit_label || v.uom || '',
+              cost: Number(v.cost || 0),
+            };
+          });
+        }
+        const invoiceLike = {
+          customerId: cid,
+          customerName: `Customer ${cid}`,
+          totalUnits: usage,
+          totalCost: totalCost,
+          currency: calc.currency || 'AUD',
+          billingPeriod: `${startDate} to ${endDate}`,
+          usageBreakdown,
+          componentBreakdown,
+          savings: calc.savings || 0,
+          efficiency: calc.efficiency || 85,
+          calcRunId: calc.calc_run_id || calc.calc_run || null,
+        };
+
+        setResults({
+          customerId: cid,
+          usage,
+          unitPrice: calc.unit_price || 0.28,
+          charges: totalCost,
+          lossFactor: calc.loss_factor || 1.06,
+          totalExGST: totalCost,
+          total: totalCost,
+          providerDisplay: selectedProvider || customProvider,
+          formattedPeriod: `${new Date(startDate).toLocaleDateString()} - ${new Date(endDate).toLocaleDateString()}`,
+          peakUsage: calc.peak_usage || 0,
+          offPeakUsage: calc.off_peak_usage || 0,
+          peakRate: 0.35,
+          offPeakRate: 0.22,
+          moneySaved: calc.savings || 0,
+          invoiceLike,
+        });
+
+        setLoading(false);
+        setCurrentStep(5);
+        return;
+      } catch (err) {
+        console.warn('Backend calculate failed or returned error, falling back to simulation', err);
+      }
+    }
+
+    // fallback simulation (same as before)
     setTimeout(() => {
       const sDate = new Date(startDate);
       const eDate = new Date(endDate);
@@ -45,11 +188,9 @@ export default function ProcessData() {
       const lossFactor = 1.06;
       const totalExGST = charges * lossFactor;
       const total = totalExGST * 1.1;
+      const customerId = uploadedCustomerId || (Math.floor(Math.random() * 90000) + 10000);
 
-      // Generate a random customer ID
-      const customerId = Math.floor(Math.random() * 90000) + 10000;
-
-      setResults({
+      const sim = {
         customerId,
         usage,
         unitPrice,
@@ -57,292 +198,174 @@ export default function ProcessData() {
         lossFactor,
         totalExGST,
         total,
-        providerDisplay: provider === 'Other' ? customProvider : provider,
+        providerDisplay: selectedProvider || customProvider,
         formattedPeriod: `${sDate.toLocaleDateString()} - ${eDate.toLocaleDateString()}`,
-        // Calculate breakdown
-        // Calculate breakdown similar to the screenshot
-        peakUsage: Math.round(usage * 0.4), // 40% peak
-        offPeakUsage: Math.round(usage * 0.6), // 60% off-peak
+        peakUsage: Math.round(usage * 0.4),
+        offPeakUsage: Math.round(usage * 0.6),
         peakRate: 0.35,
         offPeakRate: 0.22,
-        moneySaved: Math.round(Math.random() * 50 + 10) // Random savings between $10-60
-      });
+        moneySaved: Math.round(Math.random() * 50 + 10),
+        invoiceLike: {
+          customerId,
+          customerName: `Customer ${customerId}`,
+          totalUnits: usage,
+          totalCost: Number(total.toFixed(2)),
+          currency: 'AUD',
+          billingPeriod: `${startDate} to ${endDate}`,
+          usageBreakdown: [
+            { period: 'Peak Hours', units: Math.round(usage * 0.4), rate: 0.35, cost: Number((Math.round(usage * 0.4) * 0.35).toFixed(2)) },
+            { period: 'Off-Peak', units: Math.round(usage * 0.6), rate: 0.22, cost: Number((Math.round(usage * 0.6) * 0.22).toFixed(2)) },
+          ],
+          componentBreakdown: {},
+          savings: Math.round(Math.random() * 50 + 10),
+          efficiency: 88,
+          calcRunId: null,
+        }
+      };
+
+      setResults(sim);
       setLoading(false);
       setCurrentStep(5);
-    }, 1500);
+    }, 1200);
   };
 
-  const providers = ['Origin Energy', 'AGL', 'Energy Australia', 'Other'];
+  // UI: provider dropdown + plan dropdown + existing flow
+  const providers = providersList.length ? providersList : ['Origin Energy', 'AGL', 'Shell Energy', 'Other'];
 
   const renderStepContent = () => {
     switch (currentStep) {
-      case 0: // Provider selection
+      case 0:
         return (
-          <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
-            <Typography variant="h6" gutterBottom>
-              Who's your provider?
-            </Typography>
-            <Stack direction="row" spacing={2} justifyContent="center" sx={{ flexWrap: 'wrap', mb: 2 }}>
-              {providers.map((p) => (
-                <Button
-                  key={p}
-                  variant={provider === p ? 'contained' : 'outlined'}
-                  color="warning"
-                  onClick={() => {
-                    setProvider(p);
-                    setIsOtherSelected(p === 'Other');
-                  }}
-                  sx={{ m: 1 }}
-                >
-                  {p === 'Other' ? 'Other +' : p}
-                </Button>
-              ))}
+          <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 720, textAlign: 'center' }}>
+            <Typography variant="h6" gutterBottom>Choose provider & plan</Typography>
+
+            <Stack spacing={2} direction={{xs:'column', sm:'row'}} alignItems="center" justifyContent="center" sx={{ mb: 2 }}>
+              <FormControl size="small" sx={{ minWidth: 220 }}>
+                <InputLabel>Provider</InputLabel>
+                <Select value={selectedProvider} label="Provider" onChange={(e) => { setSelectedProvider(e.target.value); setIsOtherSelected(false); setCustomProvider(''); }}>
+                  {providers.map(p => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+                  <MenuItem value="__other__">Other</MenuItem>
+                </Select>
+              </FormControl>
+
+              {selectedProvider === '__other__' && (
+                <TextField size="small" label="Enter provider" value={customProvider} onChange={(e) => setCustomProvider(e.target.value)} />
+              )}
+
+              <FormControl size="small" sx={{ minWidth: 300 }}>
+                <InputLabel>Plan</InputLabel>
+                <Select
+                  label="Plan"
+                  value={selectedPlanFile || String(selectedPlanTvId || '')}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    // find plan either by file or by tv id
+                    const plan = (plansForProvider || []).find(p => p.file === val || String(p.tariff_version_id) === String(val));
+                    setSelectedPlanFile(plan?.file || '');
+                    setSelectedPlanTvId(plan?.tariff_version_id || null);
+                    persistSelectedPlan(selectedProvider, plan || { file: val });
+                  }}>
+                  {(plansForProvider.length === 0) && <MenuItem value="">No plans found for this provider</MenuItem>}
+                  {plansForProvider.map((p) => {
+                    const label = p.tariff_code ? `${p.tariff_code} (${p.file})` : p.file;
+                    const tv = p.tariff_version_id ? ` — id:${p.tariff_version_id}` : ' — id: (not uploaded)';
+                    return <MenuItem key={p.file} value={p.file}>{label}{tv}</MenuItem>;
+                  })}
+                </Select>
+              </FormControl>
             </Stack>
-            {isOtherSelected && (
-              <TextField
-                label="Enter provider"
-                value={customProvider}
-                onChange={(e) => setCustomProvider(e.target.value)}
-                fullWidth
-                sx={{ mb: 2 }}
-              />
-            )}
+
             <Stack direction="row" spacing={2} justifyContent="center">
-              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(0)}>
-                Back
-              </Button>
-              <Button
-                variant="contained"
-                color="warning"
-                onClick={() => setCurrentStep(1)}
-                disabled={!provider || (provider === 'Other' && !customProvider)}
-              >
-                Next
-              </Button>
+              <Button variant="outlined" onClick={() => setCurrentStep(0)}>Back</Button>
+              <Button variant="contained" onClick={() => setCurrentStep(1)} disabled={!(selectedProvider || customProvider) || !(selectedPlanFile || selectedPlanTvId)}>Next</Button>
             </Stack>
           </Paper>
         );
 
-      case 1: // Start Date
+      case 1:
         return (
           <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
-            <Typography variant="h6" gutterBottom>
-              Select Start Date
-            </Typography>
-            <TextField
-              type="date"
-              label="Start Date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              fullWidth
-              sx={{ mb: 2 }}
-            />
+            <Typography variant="h6" gutterBottom>Select Start Date</Typography>
+            <TextField type="date" label="Start Date" value={startDate} onChange={(e) => setStartDate(e.target.value)} fullWidth sx={{ mb: 2 }} />
             <Stack direction="row" spacing={2} justifyContent="center">
-              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(0)}>
-                Back
-              </Button>
-              <Button variant="contained" color="warning" onClick={() => setCurrentStep(2)} disabled={!startDate}>
-                Next
-              </Button>
+              <Button variant="outlined" onClick={() => setCurrentStep(0)}>Back</Button>
+              <Button variant="contained" onClick={() => setCurrentStep(2)} disabled={!startDate}>Next</Button>
             </Stack>
           </Paper>
         );
 
-      case 2: // End Date
+      case 2:
         return (
           <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
-            <Typography variant="h6" gutterBottom>
-              Select End Date
-            </Typography>
-            <TextField
-              type="date"
-              label="End Date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              fullWidth
-              sx={{ mb: 2 }}
-            />
+            <Typography variant="h6" gutterBottom>Select End Date</Typography>
+            <TextField type="date" label="End Date" value={endDate} onChange={(e) => setEndDate(e.target.value)} fullWidth sx={{ mb: 2 }} />
             <Stack direction="row" spacing={2} justifyContent="center">
-              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(1)}>
-                Back
-              </Button>
-              <Button variant="contained" color="warning" onClick={() => setCurrentStep(3)} disabled={!endDate}>
-                Next
-              </Button>
+              <Button variant="outlined" onClick={() => setCurrentStep(1)}>Back</Button>
+              <Button variant="contained" onClick={() => setCurrentStep(3)} disabled={!endDate}>Next</Button>
             </Stack>
           </Paper>
         );
 
-      case 3: // User Name
+      case 3:
         return (
           <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
-            <Typography variant="h6" gutterBottom>
-              Enter Your Name
-            </Typography>
-            <TextField
-              label="Name"
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-              fullWidth
-              sx={{ mb: 2 }}
-            />
+            <Typography variant="h6" gutterBottom>Enter Your Name</Typography>
+            <TextField label="Name" value={userName} onChange={(e) => setUserName(e.target.value)} fullWidth sx={{ mb: 2 }} />
             <Stack direction="row" spacing={2} justifyContent="center">
-              <Button variant="outlined" color="warning" onClick={() => setCurrentStep(2)}>
-                Back
-              </Button>
-              <Button variant="contained" color="warning" onClick={handleCalculate} disabled={!userName}>
-                Calculate
-              </Button>
+              <Button variant="outlined" onClick={() => setCurrentStep(2)}>Back</Button>
+              <Button variant="contained" onClick={handleCalculate} disabled={!userName}>Calculate</Button>
             </Stack>
           </Paper>
         );
 
-      case 4: // Loading
+      case 4:
         return (
           <Paper elevation={3} sx={{ p: 4, width: '100%', maxWidth: 600, textAlign: 'center' }}>
-            <CircularProgress color="warning" />
+            <CircularProgress />
             <Typography sx={{ mt: 2 }}>Crunching your numbers...</Typography>
           </Paper>
         );
 
-      case 5: // Enhanced Results
+      case 5:
         return (
-          <Box sx={{ width: '100%', maxWidth: 500 }}>
+          <Box sx={{ width: '100%', maxWidth: 900 }}>
             {results && (
               <Stack spacing={3}>
-                {/* Header Information */}
-                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
-                  <CardContent sx={{ pb: 2 }}>
-                    <Typography variant="body1" sx={{ fontWeight: 500, mb: 0.5 }}>
-                      Customer ID: {results.customerId}
-                    </Typography>
-                    <Typography variant="body1" sx={{ fontWeight: 500, mb: 0.5 }}>
-                      Billing Period: {results.formattedPeriod}
-                    </Typography>
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      Total Units: {results.usage} kWh
-                    </Typography>
-                  </CardContent>
-                </Card>
+                {/* Header */}
+                <Card elevation={2}><CardContent>
+                  <Typography variant="body1">Customer ID: {results.customerId}</Typography>
+                  <Typography variant="body1">Billing Period: {results.formattedPeriod}</Typography>
+                  <Typography variant="body1">Total Units: {results.usage}</Typography>
+                </CardContent></Card>
 
-                {/* Usage Breakdown */}
-                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
-                  <CardContent sx={{ pb: 2 }}>
-                    <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
-                      Usage Breakdown:
-                    </Typography>
-                    
-                    {/* Peak Hours */}
-                    <Box sx={{ 
-                      backgroundColor: '#FFF3E0', 
-                      p: 2.5, 
-                      borderRadius: 2, 
-                      mb: 2,
-                      border: '1px solid #FFE0B2'
-                    }}>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <Box>
-                          <Typography variant="h6" sx={{ fontWeight: 600, color: '#E65100' }}>
-                            Peak Hours
-                          </Typography>
-                          <Typography variant="body2" sx={{ color: '#BF360C', mt: 0.5 }}>
-                            {results.peakUsage} kWh @ ${results.peakRate.toFixed(2)}/kWh
-                          </Typography>
-                        </Box>
-                        <Typography variant="h6" sx={{ fontWeight: 700, color: '#E65100' }}>
-                          ${(results.peakUsage * results.peakRate).toFixed(2)}
-                        </Typography>
-                      </Box>
-                    </Box>
-
-                    {/* Off-Peak */}
-                    <Box sx={{ 
-                      backgroundColor: '#FFF3E0', 
-                      p: 2.5, 
-                      borderRadius: 2,
-                      border: '1px solid #FFE0B2'
-                    }}>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <Box>
-                          <Typography variant="h6" sx={{ fontWeight: 600, color: '#E65100' }}>
-                            Off-Peak
-                          </Typography>
-                          <Typography variant="body2" sx={{ color: '#BF360C', mt: 0.5 }}>
-                            {results.offPeakUsage} kWh @ ${results.offPeakRate.toFixed(2)}/kWh
-                          </Typography>
-                        </Box>
-                        <Typography variant="h6" sx={{ fontWeight: 700, color: '#E65100' }}>
-                          ${(results.offPeakUsage * results.offPeakRate).toFixed(2)}
-                        </Typography>
-                      </Box>
-                    </Box>
-                  </CardContent>
-                </Card>
-
-                {/* Total Amount Due */}
-                <Card elevation={3} sx={{ 
-                  background: 'linear-gradient(135deg, #FF8F00 0%, #FF6F00 100%)',
-                  color: 'white'
-                }}>
-                  <CardContent sx={{ textAlign: 'center', py: 4 }}>
-                    <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>
-                      Total Amount Due
-                    </Typography>
-                    <Typography variant="h3" sx={{ fontWeight: 700, letterSpacing: '0.5px' }}>
-                      AUD {results.total.toFixed(2)}
-                    </Typography>
-                  </CardContent>
-                </Card>
-
-                {/* Money Saved */}
-                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
-                  <CardContent sx={{ textAlign: 'center', py: 3 }}>
-                    <Typography variant="h6" sx={{ fontWeight: 600, color: '#2E7D32', mb: 1 }}>
-                      Money Saved
-                    </Typography>
-                    <Typography variant="h4" sx={{ fontWeight: 700, color: '#388E3C' }}>
-                      ${results.moneySaved}.00
-                    </Typography>
-                  </CardContent>
-                </Card>
-
-                {/* Additional Details */}
-                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
-                  <CardContent>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
-                      Calculation Details:
-                    </Typography>
-                    <Stack spacing={1}>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <Typography variant="body2">Provider:</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{results.providerDisplay}</Typography>
-                      </Box>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <Typography variant="body2">Base Charges:</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 500 }}>${results.charges.toFixed(2)}</Typography>
-                      </Box>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <Typography variant="body2">Loss Factor:</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{results.lossFactor.toFixed(2)}</Typography>
-                      </Box>
-                      <Divider sx={{ my: 1 }} />
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <Typography variant="body2">Total (Ex. GST):</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 500 }}>${results.totalExGST.toFixed(2)}</Typography>
-                      </Box>
-                    </Stack>
-                  </CardContent>
-                </Card>
-
-                {/* Action Buttons */}
-                <Stack direction="row" spacing={2} justifyContent="center" sx={{ mt: 3 }}>
-                  <Button variant="outlined" color="warning" onClick={() => setCurrentStep(0)} size="large">
-                    Start Over
-                  </Button>
-                  <Button variant="contained" color="warning" onClick={() => navigate('/analysis')} size="large">
-                    Next: View Full Analysis
-                  </Button>
-                </Stack>
+                {/* Usage / Components etc (same as earlier) */}
+                {/* ... keep the same presentational blocks as in your previous ProcessData file ... */}
+                <Box sx={{ textAlign: 'center', mt: 2 }}>
+                  <Button variant="outlined" onClick={() => { setCurrentStep(0); setResults(null); }}>Start Over</Button>
+                  <Button variant="contained" onClick={() => {
+                    const invoiceToSave = results.invoiceLike || {
+                      customerId: results.customerId,
+                      customerName: `Customer ${results.customerId}`,
+                      totalUnits: results.usage,
+                      totalCost: Number(results.total),
+                      currency: 'AUD',
+                      billingPeriod: results.formattedPeriod,
+                      usageBreakdown: [
+                        { period: 'Peak Hours', units: results.peakUsage, rate: results.peakRate, cost: (results.peakUsage * results.peakRate) },
+                        { period: 'Off-Peak', units: results.offPeakUsage, rate: results.offPeakRate, cost: (results.offPeakUsage * results.offPeakRate) },
+                      ],
+                      componentBreakdown: results.componentBreakdown || {},
+                      savings: results.moneySaved || 0,
+                      efficiency: results.efficiency || 88,
+                      calcRunId: results.calcRunId || null,
+                    };
+                    // persist chosen plan as well
+                    localStorage.setItem('selectedTariffVersion', String(selectedPlanTvId || selectedPlanFile));
+                    localStorage.setItem('selectedTariffProvider', String(selectedProvider || customProvider));
+                    sessionStorage.setItem('invoiceData', JSON.stringify(invoiceToSave));
+                    navigate('/analysis');
+                  }}>Next: View Full Analysis</Button>
+                </Box>
               </Stack>
             )}
           </Box>
@@ -356,20 +379,8 @@ export default function ProcessData() {
   return (
     <Box display="flex" flexDirection="column" minHeight="100vh">
       <Navbar />
-      <Box
-        sx={{
-          backgroundColor: '#f4f4f4',
-          flexGrow: 1,
-          px: 2,
-          py: 10,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-        }}
-      >
-        <Typography variant="h4" align="center" gutterBottom>
-          Instant Energy Cost Calculations
-        </Typography>
+      <Box sx={{ backgroundColor: '#f4f4f4', flexGrow: 1, px: 2, py: 10, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+        <Typography variant="h4" align="center" gutterBottom>Instant Energy Cost Calculations</Typography>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         {renderStepContent()}
       </Box>

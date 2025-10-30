@@ -1,0 +1,18 @@
+{
+  "origin": [
+    {
+      "file": "origin-united-energy-2024-08-01.json",
+      "variant_index": 0,
+      "title": "Origin - Residential Basic",
+      "tariff_version_id": 22
+    }
+  ],
+  "shell": [
+    {
+      "file": "shell-united-energy-2024-04-01.json",
+      "tariff_code": "SHELL-UNE-COMPOSITE-2022",
+      "title": "Shell (United distribution area) published price list — small business lines (excerpted)",
+      "tariff_version_id": 23
+    }
+  ]
+}

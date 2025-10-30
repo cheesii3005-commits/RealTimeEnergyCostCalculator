@@ -97,33 +97,38 @@ export default function Analysis() {
   // Function to get data based on whether we're using invoice data or base data
   const getDataForVisualization = () => {
     if (useInvoiceData && invoiceData) {
-      // For cost breakdown charts, use component breakdown data
+      // prefer the componentBreakdown (backend -> frontend)
       if (invoiceData.componentBreakdown && Object.keys(invoiceData.componentBreakdown).length > 0) {
-        return Object.fromEntries(
-          Object.entries(invoiceData.componentBreakdown).map(([key, value]) => [
-            key, 
-            value.cost || 0
-          ])
-        );
-      } else {
-        // Fallback: create basic breakdown from usage data
-        const peakUsage = invoiceData.usageBreakdown.find(item => item.period === 'Peak Hours')?.units || 0;
-        const offPeakUsage = invoiceData.usageBreakdown.find(item => item.period === 'Off-Peak')?.units || 0;
-        
-        // Estimate costs based on usage (this is a simplified approach)
-        const totalUsage = peakUsage + offPeakUsage;
-        if (totalUsage > 0) {
-          const peakCost = (peakUsage / totalUsage) * invoiceData.totalCost;
-          const offPeakCost = (offPeakUsage / totalUsage) * invoiceData.totalCost;
-          
-          return {
-            'Peak Hours': peakCost,
-            'Off-Peak Hours': offPeakCost
-          };
-        }
+        const mapped = Object.entries(invoiceData.componentBreakdown).reduce((acc, [key, value]) => {
+          // prefer explicit label if backend included it; otherwise derive a friendly label
+          const label = (value && value.label) ? value.label : key.replace(/_/g, ' ');
+          acc[label] = Number(value.cost || 0);
+          return acc;
+        }, {});
+        return mapped;
       }
+
+      // 2) if only usage breakdown is present, derive costs proportionally from totalCost
+      const totalCost = Number(invoiceData.totalCost || 0);
+      const usageArr = invoiceData.usageBreakdown || [];
+      const totalUsage = usageArr.reduce((s, it) => s + Number(it.units || 0), 0);
+
+      if (usageArr.length > 0 && totalUsage > 0 && totalCost > 0) {
+        return Object.fromEntries(
+          usageArr.map(item => {
+            const cost = (Number(item.units || 0) / totalUsage) * totalCost;
+            return [item.period || 'Usage', Number(cost || 0)];
+          })
+        );
+      }
+
+      // 3) If invoice exists but no breakdown and no usage (likely no meter data in selected dates),
+      // return a zeroed structure so UI displays zeros and a friendly message.
+      return { 'No Meter Data (selected dates)': 0 };
     }
-    return baseData;
+
+    // 4) If not using invoice data (demo mode) return baseData numeric mapping
+    return Object.fromEntries(Object.entries(baseData).map(([k, v]) => [k, Number(v || 0)]));
   };
 
   // Function to get usage data for peak/off-peak charts
@@ -354,6 +359,11 @@ export default function Analysis() {
                 : "Monitor your energy consumption in real-time and optimise your usage patterns with detailed cost breakdowns and actionable insights."
               }
             </Typography>
+            {useInvoiceData && invoiceData && (Number(invoiceData.totalUnits || 0) === 0 || Number(invoiceData.totalCost || 0) === 0) && (
+              <Box sx={{ mt: 2, p: 2, backgroundColor: '#fff3f0', borderRadius: 1, border: '1px solid #ffcccb' }}>
+                <Typography color="error">No meter data found for the selected date range — charts show zeroed results. Try a different date range or load meter data for this customer.</Typography>
+              </Box>
+            )}
             {useInvoiceData && invoiceData && (
               <Box sx={{ mt: 2, p: 2, backgroundColor: '#fff3e0', borderRadius: 1, border: '1px solid #ea922f' }}>
                 <Typography variant="h6" color="text.primary">

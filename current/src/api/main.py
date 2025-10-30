@@ -1,8 +1,16 @@
 from fastapi import FastAPI, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
+from decimal import Decimal
+from starlette.requests import Request
+from fastapi import UploadFile, File, Form
+import io
+import csv
+from dateutil import parser as _dt_parser
+import time
 
 from sqlalchemy.orm import Session
 import sys, os
@@ -13,6 +21,7 @@ from typing import Dict, Any, List
 from jsonschema import Draft7Validator
 sys.path.append(os.path.abspath(os.path.join(__file__, "..", "..")))
 
+from core.models import Customer, MeterReading
 from core.database import get_db
 from core.services.calc import calculate_bill, upsert_calc_run
 from core.services.checksum import compute_checksum
@@ -112,6 +121,84 @@ async def calculate_options():
 @app.options("/upload-tariff")
 async def upload_tariff_options():
     return {"message": "OK"}
+
+@app.options("/upload-meter")
+async def upload_meter_options():
+    return {"message": "OK"}
+
+@app.post("/upload-meter")
+async def upload_meter(file: UploadFile = File(...), customer_id: int | None = Form(None), db: Session = Depends(get_db)):
+    """
+    Accepts a CSV file and writes meter readings into meter_reading table.
+    CSV must contain a timestamp-like column and a kWh/usage column.
+    Optional form field: customer_id (int). If omitted a new Customer will be created.
+    """
+    # Read file bytes -> text
+    contents = await file.read()
+    try:
+        text_io = io.StringIO(contents.decode('utf-8'))
+    except Exception:
+        text_io = io.StringIO(contents.decode('latin1', errors='ignore'))
+
+    reader = csv.DictReader(text_io)
+    headers = [h.lower() for h in reader.fieldnames or []]
+
+    # heuristic column selection
+    ts_candidates = [h for h in headers if any(tok in h for tok in ("timestamp", "time", "date"))]
+    usage_candidates = [h for h in headers if any(tok in h for tok in ("kwh", "usage", "consumption", "kw"))]
+
+    if not ts_candidates or not usage_candidates:
+        raise HTTPException(status_code=400, detail=f"Couldn't detect timestamp or usage columns. Found headers: {reader.fieldnames}")
+
+    ts_col = ts_candidates[0]
+    usage_col = usage_candidates[0]
+
+    # determine customer
+    if customer_id:
+        customer = db.get(Customer, customer_id)
+        if not customer:
+            raise HTTPException(status_code=404, detail=f"Customer id {customer_id} not found")
+    else:
+        # create a new short-lived customer record
+        customer = Customer(name=f"uploaded-{int(time.time())}")
+        db.add(customer)
+        db.commit()
+        db.refresh(customer)
+
+    # parse and build rows
+    rows = []
+    inserted = 0
+    for row in reader:
+        raw_ts = row.get(ts_col)
+        raw_usage = row.get(usage_col)
+        if not raw_ts or raw_usage is None:
+            continue
+        # parse timestamp
+        try:
+            ts = _dt_parser.parse(raw_ts)
+        except Exception:
+            try:
+                ts = datetime.fromisoformat(raw_ts)
+            except Exception:
+                continue
+        # parse kwh
+        try:
+            kwh = Decimal(str(raw_usage).strip())
+        except Exception:
+            try:
+                kwh = Decimal(str(float(raw_usage)))
+            except Exception:
+                continue
+
+        mr = MeterReading(customer_id=customer.id, timestamp=ts, kwh_used=kwh)
+        rows.append(mr)
+
+    if rows:
+        db.add_all(rows)
+        db.commit()
+        inserted = len(rows)
+
+    return {"customer_id": customer.id, "inserted": inserted, "file_filename": file.filename}
 
 @app.post("/calculate")
 def calculate_and_store(req: CalcStoreRequest, db: Session = Depends(get_db)):
@@ -240,18 +327,20 @@ def upload_tariff(tariff: Dict[str, Any], db: Session = Depends(get_db)):
             effective_to=None,  # No end date by default
             created_at=datetime.now()
         )
-        
+        logger.debug(f"Attempting to add tariff with effective_from: {tariff_version.effective_from}") 
         db.add(tariff_version)
         db.commit()
         db.refresh(tariff_version)
         
-        logger.info(f"Successfully uploaded tariff with ID: {tariff_version.id}")
+        new_tariff_id = tariff_version.id 
         
-        return {
-            "success": True,
-            "tariff_version_id": tariff_version.id,
-            "message": "Tariff uploaded and saved successfully"
-        }
+        logger.info(f"Successfully uploaded tariff with ID: {new_tariff_id}")
+        
+        return JSONResponse(content={
+                "success": True,
+                "tariff_version_id": new_tariff_id, # Use simple variable
+                "message": f"Tariff uploaded and saved successfully with ID: {new_tariff_id}" # Use simple variable
+            }, status_code=200)
         
     except Exception as e:
         db.rollback()

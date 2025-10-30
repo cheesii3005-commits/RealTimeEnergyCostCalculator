@@ -9,3 +9,5 @@ Demo steps (quick)
    python3 src/data/load_sample_meter_data.py
 5. Run smoke tests:
    ./scripts/smoke_calculate.sh
+6. Optional pytest (current/src/):
+   pytest -q
