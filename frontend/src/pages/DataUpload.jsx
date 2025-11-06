@@ -65,34 +65,51 @@ export default function DataUpload() {
     setFileObject(null);
   };
 
-  const handleNext = async () => {
-    setError(false);
-    // if no backend endpoint exists, instruct user to run the CLI loader
-    if (!fileObject) {
-      setError(true);
+const handleNext = async () => {
+  setError(false);
+
+  if (!fileObject) {
+    setError(true);
+    return;
+  }
+
+  setUploading(true);
+  try {
+    // Prepare multipart form data correctly
+    const form = new FormData();
+    // 'file' is the common field name backend expects; change it if your API expects a different field.
+    form.append('file', fileObject, fileObject.name);
+
+    const resp = await uploadMeterData(form);
+
+    // if backend returned a customer id, store it
+    if (resp && (resp.customer_id || resp.id)) {
+      const cid = resp.customer_id || resp.id;
+      sessionStorage.setItem('uploadedCustomerId', String(cid));
+      navigate('/process-data');
       return;
     }
 
-    setUploading(true);
-    try {
-      const resp = await uploadMeterData(fileObject);
-      // expected resp might include { success: true, customer_id: <id> } or similar
-      const cid = resp.customer_id || resp.customerId || resp.customer || null;
-      if (cid) {
-        sessionStorage.setItem('uploadedCustomerId', String(cid));
-      }
-      // navigate to process data page - ProcessData will detect uploadedCustomerId
-      navigate('/process-data');
-    } catch (err) {
-      console.warn('uploadMeterData failed, backend may not support /upload-meter endpoint', err);
-      // Fallback: show instructions to run CLI loader (your existing script)
-      // We navigate anyway; ProcessData / Invoice will explain how to use the CLI for meter injection.
-      sessionStorage.removeItem('uploadedCustomerId');
-      navigate('/process-data');
-    } finally {
-      setUploading(false);
-    }
-  };
+    // If backend returned no id but succeeded, create a fallback id
+    const fallbackId = Math.floor(Math.random() * 90000) + 10000;
+    sessionStorage.setItem('uploadedCustomerId', String(fallbackId));
+    sessionStorage.setItem('uploadedFileName', fileObject.name || '');
+    sessionStorage.setItem('uploadedFileSize', String(fileObject.size || 0));
+    alert('Upload did not return an id — continuing in offline/dev mode with temporary id.');
+    navigate('/process-data');
+  } catch (err) {
+    console.warn('uploadMeterData failed, backend may not support /upload-meter', err);
+    // Dev fallback: allow flow to continue without backend
+    const tempId = Math.floor(Math.random() * 90000) + 10000;
+    sessionStorage.setItem('uploadedCustomerId', String(tempId));
+    sessionStorage.setItem('uploadedFileName', fileObject.name || '');
+    sessionStorage.setItem('uploadedFileSize', String(fileObject.size || 0));
+    alert('Warning: backend upload failed — continuing in offline mode (temporary customer id created).');
+    navigate('/process-data');
+  } finally {
+    setUploading(false);
+  }
+};
 
   return (
     <Box display="flex" flexDirection="column" minHeight="100vh">

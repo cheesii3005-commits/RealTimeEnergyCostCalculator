@@ -2,17 +2,17 @@
 // Robust API helper that works across Vite / CRA / static runtime.
 //
 // Priority for API base:
-// 1. runtime global: window.__API_BASE or globalThis.__API_BASE
+// 1. runtime global: globalThis.__API_BASE or window.__API_BASE
 // 2. bundler-provided envs (Vite / CRA) if available at build time
 // 3. fallback default: http://127.0.0.1:8000
 
-let API_BASE = "http://127.0.0.1:8000";
+let API_BASE = 'http://127.0.0.1:8000';
 
 // 1) runtime override (set this in index.html if you serve static bundle)
 try {
-  if (typeof globalThis !== "undefined" && globalThis.__API_BASE) {
+  if (typeof globalThis !== 'undefined' && globalThis.__API_BASE) {
     API_BASE = String(globalThis.__API_BASE);
-  } else if (typeof window !== "undefined" && window.__API_BASE) {
+  } else if (typeof window !== 'undefined' && window.__API_BASE) {
     API_BASE = String(window.__API_BASE);
   }
 } catch (e) {
@@ -22,8 +22,8 @@ try {
 // 2) bundler-provided envs (these are replaced at build time)
 // Use try/catch so referencing import.meta or process at runtime doesn't crash
 try {
-  // Vite: import.meta.env.VITE_API_BASE
-  if (typeof import.meta !== "undefined" && import.meta && import.meta.env && import.meta.env.VITE_API_BASE) {
+  // Vite: import.meta.env.VITE_API_BASE (works only in module context)
+  if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE) {
     API_BASE = String(import.meta.env.VITE_API_BASE);
   }
 } catch (e) {
@@ -32,87 +32,48 @@ try {
 
 try {
   // CRA or other bundlers that replace process.env
-  if (typeof process !== "undefined" && process && process.env) {
+  if (typeof process !== 'undefined' && process && process.env) {
     API_BASE = String(process.env.VITE_API_BASE || process.env.REACT_APP_API_BASE || API_BASE);
   }
 } catch (e) {
   // ignore
 }
 
-// Final normalization: ensure no trailing slash (optional)
-API_BASE = API_BASE.replace(/\/+$/, "");
+// Final normalization: ensure no trailing slash
+API_BASE = String(API_BASE).replace(/\/+$/, "");
 
 /* ---------- helpers ---------- */
-
-async function parseResponseSafely(response) {
-  const text = await response.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
+function buildUrl(path) {
+  if (!path) return API_BASE;
+  if (/^https?:\/\//i.test(path)) return path;
+  return API_BASE.replace(/\/$/, '') + (path.startsWith('/') ? path : '/' + path);
 }
 
-function isFormData(body) {
-  if (typeof FormData === "undefined") return false;
-  return body instanceof FormData;
-}
-
-/**
- * Generic fetch wrapper.
- * - If body is FormData, we don't set Content-Type (let browser set multipart boundary)
- * - If options.headers has "Content-Type": null we'll omit the header (back-compat)
- */
-async function apiCall(endpoint, options = {}) {
-  const url = `${API_BASE}${endpoint}`;
-
-  const defaultHeaders = {
-    "Content-Type": "application/json",
-  };
-
-  // detect formdata
-  const bodyIsForm = isFormData(options.body);
-
-  // merge headers
-  const providedHeaders = options.headers || {};
-  const headers = bodyIsForm
-    ? { ...providedHeaders } // don't set Content-Type if sending FormData
-    : { ...defaultHeaders, ...providedHeaders };
-
-  // remove explicit null content-type used as a signal
-  if (headers["Content-Type"] === null) {
-    delete headers["Content-Type"];
-  }
-
-  const config = {
-    ...options,
-    headers,
-  };
-
+async function apiCall(path, options = {}) {
+  const url = buildUrl(path);
   try {
-    const response = await fetch(url, config);
-    const parsed = await parseResponseSafely(response);
-
-    if (!response.ok) {
-      // Choose best message from parsed body
-      const message =
-        typeof parsed === "object" && parsed !== null
-          ? parsed.detail || parsed.message || JSON.stringify(parsed)
-          : String(parsed || `HTTP ${response.status}`);
-
-      const err = new Error(message);
-      err.status = response.status;
-      err.body = parsed;
-      throw err;
+    const defaultHeaders = { 'Content-Type': 'application/json' };
+    // If the caller passed FormData as body, don't force Content-Type
+    if (options && options.body && typeof FormData !== 'undefined' && options.body instanceof FormData) {
+      delete defaultHeaders['Content-Type'];
     }
-
-    return parsed;
+    const res = await fetch(url, {
+      credentials: 'include',
+      headers: { ...(options.headers || {}), ...defaultHeaders },
+      ...options,
+    });
+    if (!res.ok) {
+      let bodyText = '';
+      try { bodyText = await res.text(); } catch (e) { bodyText = ''; }
+      throw new Error(`API ${res.status} ${res.statusText}${bodyText ? ' - ' + bodyText.substring(0,300) : ''}`);
+    }
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) return await res.json();
+    return await res.text();
   } catch (err) {
-    // normalize thrown thing
-    if (!(err instanceof Error)) {
-      throw new Error(String(err));
-    }
-    throw err;
+    const e = new Error(`Failed to fetch ${url}: ${err && err.message ? err.message : String(err)}`);
+    e.original = err;
+    throw e;
   }
 }
 
@@ -132,18 +93,19 @@ export async function saveTariff(tariffData) {
   });
 }
 
-export async function calculateInvoice(customerId, tariffVersionId, startDate, endDate, force = false) {
-  const payload = {
-    customer_id: Number(customerId),
-    tariff_version_id: Number(tariffVersionId),
-    start: new Date(startDate).toISOString(),
-    end: new Date(endDate).toISOString(),
-    force: !!force,
-  };
-  return apiCall("/calculate", {
-    method: "POST",
-    body: JSON.stringify(payload),
+export async function listTariffs() {
+  return apiCall('/tariffs', { method: 'GET' });
+}
+
+export async function calculateInvoice(customerId, tariffVersionId = 0, startDate, endDate, debug=false) {
+  const q = new URLSearchParams({
+    customerId: String(customerId || ''),
+    tariff_version_id: String(tariffVersionId || ''),
+    start: startDate || '',
+    end: endDate || '',
   });
+  if (debug) q.set('debug', '1');
+  return apiCall(`/calculate-invoice?${q.toString()}`, { method: 'GET' });
 }
 
 export async function getCustomerBills(customerId, startDate, endDate, tariffVersionId) {
@@ -158,22 +120,37 @@ export async function getCustomerBills(customerId, startDate, endDate, tariffVer
 }
 
 // Optional: upload meter data (multipart)
-// Call like: uploadMeterData(file, optionalCustomerId)
-export async function uploadMeterData(file, customerId) {
-  const fd = new FormData();
-  fd.append("file", file);
-  if (customerId) fd.append("customer_id", String(customerId));
-  return apiCall("/upload-meter", {
-    method: "POST",
-    headers: { "Content-Type": null }, // special signal to omit header
-    body: fd,
-  });
+// Call like: uploadMeterData(formData)
+export async function uploadMeterData(formData) {
+  const url = buildUrl('/upload-meter');
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      body: formData,
+      credentials: 'include'
+    });
+    if (!res.ok) {
+      let t = '';
+      try { t = await res.text(); } catch {}
+      throw new Error(`Upload failed ${res.status} ${res.statusText}${t ? ' - ' + t : ''}`);
+    }
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) return await res.json();
+    return await res.text();
+  } catch (err) {
+    const e = new Error(`Failed to upload to ${url}: ${err && err.message ? err.message : String(err)}`);
+    e.original = err;
+    throw e;
+  }
 }
 
 const api = {
   API_BASE,
+  buildUrl,
+  apiCall,
   validateTariff,
   saveTariff,
+  listTariffs,
   calculateInvoice,
   getCustomerBills,
   uploadMeterData,

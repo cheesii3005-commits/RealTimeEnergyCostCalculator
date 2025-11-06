@@ -1,0 +1,88 @@
+{
+  "provider": "Origin Energy",
+  "tariff_code": "ORIGIN-UNE-BASIC-2024",
+  "version": "2024-01-01",
+  "effective_from": "2024-01-01",
+  "time_zones": "Australia/Melbourne",
+  "meta": {
+    "source_document": "Origin Price List (United Energy / VIC zone) - retail excerpt",
+    "notes": "This canonical represents the retail price list (supply + retail usage). Distributor/AEMO/environment lines are NOT included here (retailer either bundles them or publishes separately). Use fallback injection for full-cost view.",
+    "variants": {
+      "PeakPlus": {
+        "description": "Dedicated circuit variant (supply same, retail peak anytime + dedicated off-peak circuit).",
+        "overrides": {
+          "components": [
+            {"id": "ORIGIN_UNE_Peak_Anytime", "applies_to": ["usage_total"], "rate_schedule": [{"value": 28.84}]},
+            {"id": "ORIGIN_UNE_Dedicated_OffPeak", "applies_to": ["usage_offpeak"], "rate_schedule": [{"value": 21.05}]}
+          ]
+        }
+      },
+      "TwoPeriod_TOU": {
+        "description": "2-period TOU: Peak 3pm-9pm all days.",
+        "time_bands": [
+          {"id":"peak","label":"Peak (3pm-9pm)","days":["mon","tue","wed","thu","fri","sat","sun"],"times":[{"from":"15:00","to":"21:00"}]},
+          {"id":"offpeak","label":"Offpeak","days":["all"],"times":[{"from":"00:00","to":"15:00"},{"from":"21:00","to":"23:59"}]}
+        ],
+        "overrides": {
+          "components": [
+            {"id":"ORIGIN_UNE_TOU_Peak", "applies_to":["usage_peak"], "rate_schedule":[{"value":38.30}]},
+            {"id":"ORIGIN_UNE_TOU_OffPeak", "applies_to":["usage_offpeak"], "rate_schedule":[{"value":23.13}]}
+          ]
+        }
+      }
+    }
+  },
+  "time_bands": [
+    {"id":"all","label":"All times","days":["all"],"times":[{"from":"00:00","to":"23:59"}]}
+  ],
+  "components": [
+    {
+      "id": "ORIGIN_UNE_Supply_Charge",
+      "label": "Supply Charge (United Energy zone)",
+      "category": "fixed",
+      "unit": "c/day",
+      "applies_to": ["fixed"],
+      "rate_schedule": [{"value": 109.55}],
+      "calculation": "rate * days"
+    },
+    {
+      "id": "ORIGIN_UNE_Peak_Anytime",
+      "label": "Retail Peak / Anytime (single-rate retail)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_total"],
+      "rate_schedule": [{"value": 28.84}],
+      "calculation": "total_usage * rate"
+    },
+    {
+      "id": "ORIGIN_UNE_Dedicated_OffPeak",
+      "label": "Dedicated circuit off-peak (if applicable)",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 21.05}],
+      "calculation": "off_peak_usage * rate",
+      "notes": "Only used where customer has a dedicated circuit meter (hot water, etc.)"
+    },
+    {
+      "id": "ORIGIN_UNE_TOU_Peak",
+      "label": "Two-Period TOU Peak (3pm-9pm) -- variant",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_peak"],
+      "rate_schedule": [{"value": 38.30}],
+      "calculation": "peak_usage * rate",
+      "notes": "Active when TwoPeriod_TOU variant is selected/merged"
+    },
+    {
+      "id": "ORIGIN_UNE_TOU_OffPeak",
+      "label": "Two-Period TOU Offpeak -- variant",
+      "category": "retail_energy",
+      "unit": "c/kWh",
+      "applies_to": ["usage_offpeak"],
+      "rate_schedule": [{"value": 23.13}],
+      "calculation": "off_peak_usage * rate",
+      "notes": "Active when TwoPeriod_TOU variant is selected/merged"
+    }
+  ]
+}
