@@ -12,6 +12,7 @@ import csv
 from dateutil import parser as _dt_parser
 import time
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 import sys, os
 import json
@@ -141,17 +142,29 @@ async def upload_meter(file: UploadFile = File(...), customer_id: int | None = F
         text_io = io.StringIO(contents.decode('latin1', errors='ignore'))
 
     reader = csv.DictReader(text_io)
-    headers = [h.lower() for h in reader.fieldnames or []]
+    # Ensure we have fieldnames
+    orig_fieldnames = reader.fieldnames or []
+    if not orig_fieldnames:
+        raise HTTPException(status_code=400, detail="CSV file has no header row or could not be read")
 
-    # heuristic column selection
-    ts_candidates = [h for h in headers if any(tok in h for tok in ("timestamp", "time", "date"))]
-    usage_candidates = [h for h in headers if any(tok in h for tok in ("kwh", "usage", "consumption", "kw"))]
+    # Build mapping lowercase -> original so we can search case-insensitively
+    header_lc_to_orig = {h.lower(): h for h in orig_fieldnames}
 
-    if not ts_candidates or not usage_candidates:
-        raise HTTPException(status_code=400, detail=f"Couldn't detect timestamp or usage columns. Found headers: {reader.fieldnames}")
+    # Lowercased header list for heuristic checks
+    headers_lc = list(header_lc_to_orig.keys())
 
-    ts_col = ts_candidates[0]
-    usage_col = usage_candidates[0]
+    # heuristic column selection (case-insensitive)
+    ts_candidates_lc = [h for h in headers_lc if any(tok in h for tok in ("timestamp", "time", "date", "reading"))]
+    usage_candidates_lc = [h for h in headers_lc if any(tok in h for tok in ("kwh", "usage", "consumption", "kw", "energy"))]
+
+    if not ts_candidates_lc or not usage_candidates_lc:
+        # helpful error telling user what headers were found
+        raise HTTPException(status_code=400,
+            detail=f"Couldn't detect timestamp or usage columns. Found headers: {orig_fieldnames}")
+
+    # Use the ORIGINAL header strings (not lowercased) for DictReader row access
+    ts_col = header_lc_to_orig[ts_candidates_lc[0]]
+    usage_col = header_lc_to_orig[usage_candidates_lc[0]]
 
     # determine customer
     if customer_id:
@@ -400,3 +413,45 @@ def get_customer_bills(
             status_code=500,
             detail=f"Internal server error: {str(e)}"
         )
+        
+        
+@app.get("/tariffs")
+def list_tariffs(db: Session = Depends(get_db)):
+    """
+    Return a list of available tariff versions for the frontend.
+    Each entry includes tariff_version_id, provider, tariff_code, version (effective_from), and brief meta/variants.
+    """
+    try:
+        rows = db.execute(select(TariffVersion).order_by(TariffVersion.created_at.desc())).scalars().all()
+        out = []
+        for tv in rows:
+            try:
+                cj = tv.canonical_json or {}
+                provider = cj.get("provider") or cj.get("meta", {}).get("provider") or "Unknown"
+                tariff_code = cj.get("tariff_code") or cj.get("code") or None
+                version = cj.get("version") or str(tv.version) if getattr(tv, "version", None) else None
+                effective_from = None
+                eff = cj.get("effective_from") or cj.get("effectiveFrom")
+                if eff:
+                    effective_from = eff
+                # variants: if canonical provides variants, include keys for the frontend
+                variants = list((cj.get("meta") or {}).get("variants", {}).keys()) if cj.get("meta") else []
+            except Exception:
+                provider = "Unknown"
+                tariff_code = None
+                version = None
+                effective_from = None
+                variants = []
+
+            out.append({
+                "tariff_version_id": tv.id,
+                "provider": provider,
+                "tariff_code": tariff_code,
+                "version": version,
+                "effective_from": str(effective_from) if effective_from else None,
+                "variants": variants,
+            })
+        return {"tariffs": out}
+    except Exception as e:
+        logger.exception("Error listing tariffs: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))

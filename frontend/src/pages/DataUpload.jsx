@@ -80,8 +80,13 @@ const handleNext = async () => {
     // 'file' is the common field name backend expects; change it if your API expects a different field.
     form.append('file', fileObject, fileObject.name);
 
-    const resp = await uploadMeterData(form);
-
+    const fd = new FormData();
+    fd.append('file', fileObject);               // key 'file' matches UploadFile parameter
+    // optionally append customer_id if you have one:
+    const existingId = sessionStorage.getItem('uploadedCustomerId');
+    if (existingId) fd.append('customer_id', String(existingId));
+    const resp = await uploadMeterData(fd);
+    
     // if backend returned a customer id, store it
     if (resp && (resp.customer_id || resp.id)) {
       const cid = resp.customer_id || resp.id;

@@ -98,14 +98,21 @@ export async function listTariffs() {
 }
 
 export async function calculateInvoice(customerId, tariffVersionId = 0, startDate, endDate, debug=false) {
-  const q = new URLSearchParams({
-    customerId: String(customerId || ''),
-    tariff_version_id: String(tariffVersionId || ''),
-    start: startDate || '',
-    end: endDate || '',
+  // Build request body to match backend CalcStoreRequest Pydantic model
+  const payload = {
+    customer_id: Number(customerId || 0),
+    tariff_version_id: Number(tariffVersionId || 0),
+    // pydantic/fastapi will parse ISO date/time strings to datetime
+    start: startDate || "",
+    end: endDate || "",
+    force: !!debug
+  };
+
+  // Use apiCall helper which sets JSON Content-Type by default
+  return apiCall('/calculate', {
+    method: 'POST',
+    body: JSON.stringify(payload)
   });
-  if (debug) q.set('debug', '1');
-  return apiCall(`/calculate-invoice?${q.toString()}`, { method: 'GET' });
 }
 
 export async function getCustomerBills(customerId, startDate, endDate, tariffVersionId) {
