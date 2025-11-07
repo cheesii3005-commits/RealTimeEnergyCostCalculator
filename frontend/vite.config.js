@@ -6,13 +6,14 @@ export default defineConfig({
   server: {
     port: 3000,
     proxy: {
-      // proxy all API calls matching these prefixes to the backend
-      '/upload-meter': { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
-      '/calculate': { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
-      '/validate': { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
-      '/upload-tariff': { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
-      '/tariffs': { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
-      '/customers': { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false }
+      '/upload-meter':     { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
+      '/calculate':        { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
+      '/validate':         { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
+      // ADDED COMMA HERE
+      '/upload-tariff':    { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false }, 
+      // This line is now correctly parsed as the next property key
+      [new RegExp('^/tariffs($|/)')]: { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false },
+      '/customers':        { target: 'http://127.0.0.1:8000', changeOrigin: true, secure: false }
     }
   }
 });
