@@ -11,6 +11,7 @@ import {
   Tooltip,
   Legend,
   Title,
+  Filler
 } from "chart.js";
 import {
   Container,
@@ -37,7 +38,8 @@ ChartJS.register(
   PointElement,
   Tooltip,
   Legend,
-  Title
+  Title, 
+  Filler
 );
 
 const theme = createTheme({
@@ -64,14 +66,14 @@ export default function Analysis() {
 
   // Load invoice data from sessionStorage on component mount
   useEffect(() => {
-    const storedInvoiceData = sessionStorage.getItem('invoiceData');
-    if (storedInvoiceData) {
+    const stored = sessionStorage.getItem('invoiceData') || sessionStorage.getItem('invoice') || sessionStorage.getItem('analysisData') ||
+                  localStorage.getItem('invoiceData') || localStorage.getItem('invoice') || localStorage.getItem('analysisData');
+    if (stored) {
       try {
-        const parsedData = JSON.parse(storedInvoiceData);
+        const parsedData = JSON.parse(stored);
         setInvoiceData(parsedData);
         setUseInvoiceData(true);
-        // Clear the sessionStorage after loading
-        sessionStorage.removeItem('invoiceData');
+        // optionally: sessionStorage.removeItem('invoiceData');
       } catch (error) {
         console.error('Error parsing invoice data:', error);
       }
@@ -367,7 +369,7 @@ export default function Analysis() {
             {useInvoiceData && invoiceData && (
               <Box sx={{ mt: 2, p: 2, backgroundColor: '#fff3e0', borderRadius: 1, border: '1px solid #ea922f' }}>
                 <Typography variant="h6" color="text.primary">
-                  Total Cost: ${invoiceData.totalCost.toFixed(2)} | Total Units: {invoiceData.totalUnits.toFixed(2)} kWh
+                  Total Cost: ${invoiceData.totalCost.toFixed(2)} | Total Units: {Number(invoiceData.totalUnits || 0).toFixed(2)} kWh
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
                   Savings: ${invoiceData.savings.toFixed(2)} | Efficiency: {invoiceData.efficiency}%

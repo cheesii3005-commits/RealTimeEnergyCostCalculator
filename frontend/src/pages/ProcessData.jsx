@@ -343,26 +343,54 @@ export default function ProcessData() {
                 <Box sx={{ textAlign: 'center', mt: 2 }}>
                   <Button variant="outlined" onClick={() => { setCurrentStep(0); setResults(null); }}>Start Over</Button>
                   <Button variant="contained" onClick={() => {
-                    const invoiceToSave = results.invoiceLike || {
-                      customerId: results.customerId,
-                      customerName: `Customer ${results.customerId}`,
-                      totalUnits: results.usage,
-                      totalCost: Number(results.total),
-                      currency: 'AUD',
-                      billingPeriod: results.formattedPeriod,
-                      usageBreakdown: [
-                        { period: 'Peak Hours', units: results.peakUsage, rate: results.peakRate, cost: (results.peakUsage * results.peakRate) },
-                        { period: 'Off-Peak', units: results.offPeakUsage, rate: results.offPeakRate, cost: (results.offPeakUsage * results.offPeakRate) },
-                      ],
-                      componentBreakdown: results.componentBreakdown || {},
-                      savings: results.moneySaved || 0,
-                      efficiency: results.efficiency || 88,
-                      calcRunId: results.calcRunId || null,
-                    };
-                    // persist chosen plan as well
+
                     localStorage.setItem('selectedTariffVersion', String(selectedPlanTvId || selectedPlanFile));
                     localStorage.setItem('selectedTariffProvider', String(selectedProvider || customProvider));
-                    sessionStorage.setItem('invoiceData', JSON.stringify(invoiceToSave));
+
+                    try {
+                      // Build canonical invoice object (normalize fields)
+                      const invoiceToSave = results?.invoiceLike || {
+                        customerId: results?.customerId || null,
+                        customerName: results?.customerName || `Customer ${results?.customerId || ''}`,
+                        totalUnits: results?.usage ?? results?.total_units ?? 0,
+                        totalCost: Number(results?.total ?? results?.totalCost ?? 0),
+                        currency: results?.currency || 'AUD',
+                        billingPeriod: results?.formattedPeriod || `${startDate} to ${endDate}`,
+                        usageBreakdown: (results?.invoiceLike?.usageBreakdown) || [
+                          { period: 'Peak Hours', units: results?.peakUsage ?? 0, rate: results?.peakRate ?? 0, cost: (results?.peakUsage ?? 0) * (results?.peakRate ?? 0) },
+                          { period: 'Off-Peak', units: results?.offPeakUsage ?? 0, rate: results?.offPeakRate ?? 0, cost: (results?.offPeakUsage ?? 0) * (results?.offPeakRate ?? 0) },
+                        ],
+                        componentBreakdown: results?.componentBreakdown || {},
+                        savings: results?.moneySaved ?? results?.savings ?? 0,
+                        efficiency: results?.efficiency ?? 0,
+                        calcRunId: results?.calcRunId ?? results?.calc_run_id ?? null,
+                      };
+
+                      // Add snake_case aliases to reduce mismatch risk
+                      const invoiceWithAliases = {
+                        ...invoiceToSave,
+                        total_units: invoiceToSave.totalUnits,
+                        total_cost: invoiceToSave.totalCost,
+                        billing_period: invoiceToSave.billingPeriod,
+                        customer_id: invoiceToSave.customerId,
+                      };
+
+                      // Persist under a few common keys so Analysis/Invoice component finds it
+                      sessionStorage.setItem('invoiceData', JSON.stringify(invoiceWithAliases));
+                      sessionStorage.setItem('invoice', JSON.stringify(invoiceWithAliases));
+                      // Also save the full results object for charts or components that expect that shape
+                      sessionStorage.setItem('analysisData', JSON.stringify(results || {}));
+
+                      // persist chosen plan as well (keep existing behavior)
+                      localStorage.setItem('selectedTariffVersion', String(selectedPlanTvId || selectedPlanFile || ''));
+                      localStorage.setItem('selectedTariffProvider', String(selectedProvider || customProvider || ''));
+
+                      console.log('[ProcessData] Saved invoice to sessionStorage (keys: invoiceData, invoice, analysisData):', invoiceWithAliases);
+                    } catch (e) {
+                      console.error('[ProcessData] Failed to save invoice to sessionStorage', e);
+                    }
+
+                    // now navigate to analysis
                     navigate('/analysis');
                   }}>Next: View Full Analysis</Button>
                 </Box>
