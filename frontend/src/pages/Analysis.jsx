@@ -25,6 +25,7 @@ import {
   Select,
   InputLabel,
   FormControl,
+  Button
 } from "@mui/material";
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
@@ -66,14 +67,23 @@ export default function Analysis() {
 
   // Load invoice data from sessionStorage on component mount
   useEffect(() => {
-    const stored = sessionStorage.getItem('invoiceData') || sessionStorage.getItem('invoice') || sessionStorage.getItem('analysisData') ||
-                  localStorage.getItem('invoiceData') || localStorage.getItem('invoice') || localStorage.getItem('analysisData');
+    // prefer localStorage (persistent), but fall back to sessionStorage if present.
+    const stored =
+      localStorage.getItem('invoiceData') ||
+      localStorage.getItem('invoice') ||
+      localStorage.getItem('analysisData') ||
+      sessionStorage.getItem('invoiceData') ||
+      sessionStorage.getItem('invoice') ||
+      sessionStorage.getItem('analysisData');
+
     if (stored) {
       try {
         const parsedData = JSON.parse(stored);
         setInvoiceData(parsedData);
         setUseInvoiceData(true);
-        // optionally: sessionStorage.removeItem('invoiceData');
+        // DO NOT remove the persisted key automatically — user explicitly clears it
+        // sessionStorage.removeItem('invoiceData'); // intentionally not called
+        console.log('[Analysis] Loaded persisted invoice from storage');
       } catch (error) {
         console.error('Error parsing invoice data:', error);
       }
@@ -356,10 +366,27 @@ export default function Analysis() {
               {useInvoiceData ? "Invoice Analysis Dashboard" : "Energy Analytics Dashboard"}
             </Typography>
             <Typography variant="subtitle1" color="text.secondary">
-              {useInvoiceData 
-                ? `Analysis of invoice data for Customer ${invoiceData?.customerId} - ${invoiceData?.billingPeriod}`
-                : "Monitor your energy consumption in real-time and optimise your usage patterns with detailed cost breakdowns and actionable insights."
-              }
+              {useInvoiceData && invoiceData && (
+                <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center', gap: 1 }}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => {
+                      localStorage.removeItem('invoiceData');
+                      localStorage.removeItem('invoice');
+                      localStorage.removeItem('analysisData');
+                      sessionStorage.removeItem('invoiceData');
+                      sessionStorage.removeItem('invoice');
+                      sessionStorage.removeItem('analysisData');
+                      setInvoiceData(null);
+                      setUseInvoiceData(false);
+                      console.log('[Analysis] Cleared persisted invoice from storage');
+                    }}
+                  >
+                    Clear persisted invoice
+                  </Button>
+                </Box>
+              )}
             </Typography>
             {useInvoiceData && invoiceData && (Number(invoiceData.totalUnits || 0) === 0 || Number(invoiceData.totalCost || 0) === 0) && (
               <Box sx={{ mt: 2, p: 2, backgroundColor: '#fff3f0', borderRadius: 1, border: '1px solid #ffcccb' }}>
@@ -369,7 +396,7 @@ export default function Analysis() {
             {useInvoiceData && invoiceData && (
               <Box sx={{ mt: 2, p: 2, backgroundColor: '#fff3e0', borderRadius: 1, border: '1px solid #ea922f' }}>
                 <Typography variant="h6" color="text.primary">
-                  Total Cost: ${invoiceData.totalCost.toFixed(2)} | Total Units: {Number(invoiceData.totalUnits || 0).toFixed(2)} kWh
+                  Total Cost: ${Number(invoiceData.totalCost || 0).toFixed(2)} | Total Units: {Number(invoiceData.totalUnits || 0).toFixed(2)} kWh
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
                   Savings: ${invoiceData.savings.toFixed(2)} | Efficiency: {invoiceData.efficiency}%

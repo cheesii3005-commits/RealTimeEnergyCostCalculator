@@ -375,11 +375,14 @@ export default function ProcessData() {
                         customer_id: invoiceToSave.customerId,
                       };
 
-                      // Persist under a few common keys so Analysis/Invoice component finds it
-                      sessionStorage.setItem('invoiceData', JSON.stringify(invoiceWithAliases));
-                      sessionStorage.setItem('invoice', JSON.stringify(invoiceWithAliases));
-                      // Also save the full results object for charts or components that expect that shape
-                      sessionStorage.setItem('analysisData', JSON.stringify(results || {}));
+                      localStorage.setItem('invoiceData', JSON.stringify(invoiceWithAliases));
+                      localStorage.setItem('invoice', JSON.stringify(invoiceWithAliases));
+                      localStorage.setItem('analysisData', JSON.stringify(results || {}));
+
+                      // Keep a session flag too (optional)
+                      sessionStorage.setItem('lastSavedInvoiceKey', 'invoiceData');
+
+                      console.log('[ProcessData] Saved invoice to localStorage (keys: invoiceData, invoice, analysisData)');
 
                       // persist chosen plan as well (keep existing behavior)
                       localStorage.setItem('selectedTariffVersion', String(selectedPlanTvId || selectedPlanFile || ''));
