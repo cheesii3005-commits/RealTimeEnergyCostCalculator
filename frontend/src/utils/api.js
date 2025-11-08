@@ -6,41 +6,35 @@
 // 2. bundler-provided envs (Vite / CRA) if available at build time
 // 3. fallback default: http://127.0.0.1:8000
 
+// change to let to allow reassignment
 let API_BASE = 'http://127.0.0.1:8000';
 
-// 1) runtime override (set this in index.html if you serve static bundle)
+// runtime override (optional)
 try {
   if (typeof globalThis !== 'undefined' && globalThis.__API_BASE) {
     API_BASE = String(globalThis.__API_BASE);
   } else if (typeof window !== 'undefined' && window.__API_BASE) {
     API_BASE = String(window.__API_BASE);
   }
-} catch (e) {
-  // ignore
-}
+} catch (e) { /* ignore */ }
 
-// 2) bundler-provided envs (these are replaced at build time)
-// Use try/catch so referencing import.meta or process at runtime doesn't crash
+// build-time env for Vite
 try {
-  // Vite: import.meta.env.VITE_API_BASE (works only in module context)
   if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE) {
     API_BASE = String(import.meta.env.VITE_API_BASE);
   }
-} catch (e) {
-  // ignore
-}
+} catch (e) {}
 
 try {
-  // CRA or other bundlers that replace process.env
   if (typeof process !== 'undefined' && process && process.env) {
     API_BASE = String(process.env.VITE_API_BASE || process.env.REACT_APP_API_BASE || API_BASE);
   }
-} catch (e) {
-  // ignore
-}
+} catch (e) {}
 
-// Final normalization: ensure no trailing slash
 API_BASE = String(API_BASE).replace(/\/+$/, "");
+// temporary debug — remove once stable
+console.log('utils/api.js: API_BASE =', API_BASE);
+
 
 /* ---------- helpers ---------- */
 function buildUrl(path) {
@@ -62,17 +56,41 @@ async function apiCall(path, options = {}) {
       headers: { ...(options.headers || {}), ...defaultHeaders },
       ...options,
     });
+
+    // Read body text early so we can attach it to thrown errors
+    const bodyText = await (async () => {
+      try { return await res.text(); } catch (e) { return ''; }
+    })();
+
     if (!res.ok) {
-      let bodyText = '';
-      try { bodyText = await res.text(); } catch (e) { bodyText = ''; }
-      throw new Error(`API ${res.status} ${res.statusText}${bodyText ? ' - ' + bodyText.substring(0,300) : ''}`);
+      // Try to parse structured JSON if present
+      let parsed = null;
+      try { parsed = bodyText ? JSON.parse(bodyText) : null; } catch (e) { parsed = null; }
+
+      const err = new Error(`API ${res.status} ${res.statusText}${bodyText ? ' - ' + bodyText.substring(0, 300) : ''}`);
+      // Attach useful extras so callers can inspect
+      err.status = res.status;
+      err.statusText = res.statusText;
+      err.bodyText = bodyText;
+      if (parsed) err.body = parsed;
+      throw err;
     }
+
     const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) return await res.json();
-    return await res.text();
+    if (ct.includes('application/json')) {
+      // parse JSON
+      try { return JSON.parse(await res.text()); } catch (e) { return {}; }
+    }
+    return bodyText;
   } catch (err) {
     const e = new Error(`Failed to fetch ${url}: ${err && err.message ? err.message : String(err)}`);
     e.original = err;
+    // preserve structured details if they exist
+    if (err && (err.body || err.bodyText)) {
+      e.body = err.body || null;
+      e.bodyText = err.bodyText || null;
+      e.status = err.status || null;
+    }
     throw e;
   }
 }
@@ -97,22 +115,42 @@ export async function listTariffs() {
   return apiCall('/tariffs', { method: 'GET' });
 }
 
-export async function calculateInvoice(customerId, tariffVersionId = 0, startDate, endDate, debug=false) {
-  // Build request body to match backend CalcStoreRequest Pydantic model
-  const payload = {
-    customer_id: Number(customerId || 0),
-    tariff_version_id: Number(tariffVersionId || 0),
-    // pydantic/fastapi will parse ISO date/time strings to datetime
-    start: startDate || "",
-    end: endDate || "",
-    force: !!debug
+export async function listTariffPlans(tariffVersionId) {
+  const url = `${API_BASE}/tariffs/${tariffVersionId}/plans`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`listTariffPlans failed: ${res.status} ${txt}`);
+  }
+  return res.json();
+}
+
+export async function calculateInvoice(cid, tvId, startIso, endIso, force = false, planName = null) {
+  const url = `${API_BASE}/calculate`;
+  // some backends expect 19-char ISO without trailing Z; keep the previous format you've used:
+  const start = (startIso || '').slice(0, 19);
+  const end = (endIso || '').slice(0, 19);
+
+  const body = {
+    customer_id: Number(cid),
+    tariff_version_id: Number(tvId),
+    start,
+    end,
+    force: Boolean(force),
   };
 
-  // Use apiCall helper which sets JSON Content-Type by default
-  return apiCall('/calculate', {
+  if (planName) body.plan_name = planName;
+
+  const res = await fetch(url, {
     method: 'POST',
-    body: JSON.stringify(payload)
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`calculateInvoice failed: ${res.status} ${txt}`);
+  }
+  return res.json();
 }
 
 export async function getCustomerBills(customerId, startDate, endDate, tariffVersionId) {

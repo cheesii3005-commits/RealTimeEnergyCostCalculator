@@ -1,26 +1,35 @@
-export async function loadTariffsIndex() {
-  try {
-    const r = await fetch('/tariffs_index.json', {cache: "no-cache"});
-    if (r.ok) {
-      const data = await r.json();
-      return {source: 'index', data};
-    }
-  } catch (e) {
-    // ignore and try API
-    console.warn("tariffs_index.json not available, falling back to API", e);
-  }
+const DEFAULT_API_BASE = (typeof window !== 'undefined' && window.__API_BASE) ? String(window.__API_BASE) : 'http://127.0.0.1:8000';
 
+export async function loadTariffsIndex() {
+  // 1) Try the backend API first (live DB)
   try {
-    const r2 = await fetch('http://127.0.0.1:8000/tariffs');
+    const apiBase = DEFAULT_API_BASE.replace(/\/$/, '');
+    const apiUrl = `${apiBase}/tariffs`;
+    const r2 = await fetch(apiUrl, { cache: "no-cache" });
     if (r2.ok) {
       const j = await r2.json();
-      // transform j.tariffs into the same structure expected by the UI
-      return {source: 'api', data: j.tariffs || []};
+      // normalize to the UI shape: return top-level array when possible
+      const data = Array.isArray(j) ? j : (Array.isArray(j?.tariffs) ? j.tariffs : j);
+      return { source: 'api', data: data || [] };
     } else {
-      console.error("Backend /tariffs returned", r2.status);
+      console.warn("Backend /tariffs returned non-OK status:", r2.status, r2.statusText);
     }
   } catch (e) {
-    console.error("Failed to fetch /tariffs", e);
+    // If API fetch fails, we fall back to index below
+    console.warn("Failed to fetch /tariffs from API, falling back to tariffs_index.json:", e);
   }
-  return {source: 'none', data: []};
+
+  // 2) Fallback to static index file (if present)
+  try {
+    const r = await fetch('/tariffs_index.json', { cache: "no-cache" });
+    if (r.ok) {
+      const data = await r.json();
+      return { source: 'index', data: data || [] };
+    }
+  } catch (e) {
+    console.warn("tariffs_index.json not available or failed to parse:", e);
+  }
+
+  // 3) Nothing available
+  return { source: 'none', data: [] };
 }

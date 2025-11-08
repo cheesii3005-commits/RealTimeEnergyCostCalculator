@@ -37,17 +37,26 @@ from zoneinfo import ZoneInfo
 import math
 import ast
 import calendar
+import json as _json
+import types
 import logging
 from logging import FileHandler, StreamHandler, Formatter
 from typing import Dict, Any, Optional, Callable, Tuple
+import pathlib
 
 from sqlalchemy import select, and_
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from ..models import TariffVersion, MeterReading, CalcRun
 from .timeband import assign_band
 
 import os
+
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[2]  # root/current/src/..
+DEFAULT_TARIFF_INDEX = PROJECT_ROOT / "frontend" / "public" / "tariffs_index.json"
+# fallback locations (check your repo structure and adjust if needed)
+ALT_TARIFF_INDEX = PROJECT_ROOT / "public" / "tariffs_index.json"
 
 LOG_DIR = os.environ.get("CALC_LOG_DIR") or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "logs"))
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -89,6 +98,63 @@ def _to_number(val):
         return float(val)
     except Exception:
         raise ValueError(f"Non-numeric value passed to evaluator: {type(val).__name__}")
+
+def _sanitize_for_json(obj):
+    """
+    Recursively convert obj into JSON-serializable structures:
+      - dict/list/tuple -> recursively sanitize
+      - primitives (None, str, int, float, bool) -> keep
+      - modules, functions, objects -> convert to str()
+    """
+    # primitives and None
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+    # dict
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            try:
+                key = str(k)
+            except Exception:
+                continue
+            out[key] = _sanitize_for_json(v)
+        return out
+    # list / tuple / set
+    if isinstance(obj, (list, tuple, set)):
+        return [_sanitize_for_json(i) for i in obj]
+    # module / function / other callables -> stringify
+    if isinstance(obj, types.ModuleType) or isinstance(obj, types.FunctionType) or callable(obj):
+        try:
+            return str(obj)
+        except Exception:
+            return repr(obj)
+    # Numeric-like SQLAlchemy types (Decimal) - let JSON handle them by converting to floats/strings
+    try:
+        # final fallback: try to convert to primitive
+        if hasattr(obj, "isoformat"):  # datetime/date -> isoformat
+            return obj.isoformat()
+        return str(obj)
+    except Exception:
+        return None
+    
+def ensure_tariff_version_exists(db, tariff_version_id, fallback_meta=None):
+    tv = db.query(TariffVersion).filter_by(id=tariff_version_id).first()
+    if tv:
+        return tv.id
+    # If missing, try to create from available metadata (fallback_meta)
+    if fallback_meta:
+        tv = TariffVersion(
+            id=tariff_version_id,                          # if your model allows manual id
+            provider=fallback_meta.get('provider'),
+            tariff_code=fallback_meta.get('tariff_code'),
+            version=fallback_meta.get('version'),
+            effective_from=fallback_meta.get('effective_from')
+        )
+        db.add(tv)
+        db.flush()  # ensure tv.id available
+        return tv.id
+    # Otherwise return None (caller handles error)
+    return None
 
 # TODO: allowed functions need to be passed in from config or higher-level module
 def _build_expr_variables(base_vars: dict) -> dict:
@@ -285,16 +351,17 @@ def _select_rate_value(rate_schedule: list, usage: float) -> float:
     return float(rate_schedule[-1].get('value', 0.0))
 
 
-def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start: datetime, end: datetime):
+def calculate_bill(db, customer_id, tariff_version_id, start, end, tariff_override: dict | None = None):
     """
-    Calculate a bill for a customer using the specified tariff version within
-    a billing period. Returns a dict with total cost, a breakdown per component,
-    and the units of currency.
+    If tariff_override is provided, use it (it is already the merged canonical JSON for the chosen plan).
+    Otherwise, fall back to loading the canonical tariff JSON from the DB as before.
     """
-    tv = db.get(TariffVersion, tariff_version_id)
-    if not tv:
-        return {"total_cost": 0.0, "breakdown": {}, "units": "AUD"}
-    canonical = tv.canonical_json or {}
+    if tariff_override:
+        canonical = tariff_override
+    else:
+        # original fetch-from-db code
+        tv = db.get(TariffVersion, tariff_version_id)
+        canonical = tv.canonical_json if tv else {}
     components = canonical.get("components", [])
     
     time_bands = canonical.get("time_bands", [])
@@ -681,37 +748,99 @@ def calculate_bill(db: Session, customer_id: int, tariff_version_id: int, start:
         'shoulder_usage': round(shoulder_usage, 4)
     }
 
+def find_meta_on_disk(tariff_version_id: int):
+    """
+    Try to find metadata for a tariff_version_id from a local tariffs_index.json.
+    Returns a dict with keys provider, tariff_code, version, effective_from OR None.
+    This is a best-effort helper — missing file or missing id returns None.
+    """
+    paths = [DEFAULT_TARIFF_INDEX, ALT_TARIFF_INDEX, PROJECT_ROOT / "tariffs_index.json"]
+    for p in paths:
+        try:
+            if p.exists():
+                with p.open("r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                # tariffs_index.json shape assumed: { "Provider Name": [ { "tariff_version_id": 3, "file": "...", "tariff_code": "...", ...}, ... ], ... }
+                for provider, plans in (data.items() if isinstance(data, dict) else []):
+                    for plan in plans or []:
+                        try:
+                            if int(plan.get("tariff_version_id", -1)) == int(tariff_version_id):
+                                return {
+                                    "provider": provider,
+                                    "tariff_code": plan.get("tariff_code") or plan.get("file"),
+                                    "version": plan.get("version") or plan.get("file"),
+                                    "effective_from": plan.get("effective_from") or None,
+                                }
+                        except Exception:
+                            continue
+        except Exception as e:
+            logger.debug("find_meta_on_disk: error reading %s: %s", p, e)
+    return None
 
-def upsert_calc_run(db: Session, customer_id: int, tariff_version_id: int, start: datetime, end: datetime, checksum: str, result: dict, force: bool = False) -> int:
+def upsert_calc_run(db: Session, customer_id: int, tariff_version_id: int,
+                    start: datetime, end: datetime, checksum, result: dict, force: bool = False) -> int:
     """
-    Upsert a CalcRun record: return existing row ID if the checksum and period
-    match, otherwise create a new row.
+    Upsert a CalcRun record:
+      - if an existing run for same customer/tariff has matching checksum & period -> return existing id
+      - otherwise create a new calc_run row with sanitized JSONB payload and checksum coerced to text
+    Note: checksum may be any object (defensive) — it will be coerced to str() before persisting.
     """
-    # If force is True, always create a new calculation run
-    if force:
-        logger.info(f"Force=True: Creating new calculation run regardless of existing results")
-    else:
-        row = db.execute(
-            select(CalcRun).where(
-                CalcRun.customer_id == customer_id,
-                CalcRun.tariff_version_id == tariff_version_id
-            ).order_by(CalcRun.id.desc())
-        ).scalars().first()
-        if row and isinstance(row.result_summary_json, dict):
-            meta = row.result_summary_json.get('_meta', {})
-            if meta.get('checksum') == checksum and meta.get('start') == str(start) and meta.get('end') == str(end):
-                logger.info(f"Found existing calculation run with matching checksum: {row.id}")
-                return row.id
+    # Try returning existing run when not forced
+    if not force:
+        try:
+            row = db.execute(
+                select(CalcRun).where(
+                    CalcRun.customer_id == customer_id,
+                    CalcRun.tariff_version_id == tariff_version_id
+                ).order_by(CalcRun.id.desc())
+            ).scalars().first()
+            if row and isinstance(row.result_summary_json, dict):
+                meta = row.result_summary_json.get('_meta', {})
+                if meta.get('checksum') == str(checksum) and meta.get('start') == str(start) and meta.get('end') == str(end):
+                    logger.info("Found existing calculation run with matching checksum: %s", row.id)
+                    return row.id
+        except Exception:
+            # don't fail the flow if lookup has unexpected structure — proceed to insert
+            logger.exception("Error checking existing calc_run; will insert new run")
+
+    # Best-effort ensure tariff_version exists (caller should ensure tariff_version_id valid)
+    tv_id = ensure_tariff_version_exists(db, tariff_version_id, fallback_meta=None)
+    if tv_id is None:
+        raise ValueError(f"Missing tariff_version {tariff_version_id}; cannot record calc_run.")
+
+    # Build sanitized summary payload
+    result_summary = {
+        "_meta": {
+            "start": str(start),
+            "end": str(end),
+            "checksum": str(checksum) if checksum is not None else None
+        },
+        "result": result
+    }
+
+    sanitized = _sanitize_for_json(result_summary)
+
+    # Log a preview (trim to avoid huge logs)
+    try:
+        preview = _json.dumps(sanitized)[:4000]
+        logger.debug("Persisting calc_run (sanitized preview): %s", preview)
+    except Exception:
+        logger.debug("Persisting calc_run (sanitized) - failed to JSON-dump preview")
+
+    # Persist
     newrow = CalcRun(
+        tariff_version_id=tv_id,
         customer_id=customer_id,
-        tariff_version_id=tariff_version_id,
         status='completed',
-        result_summary_json={
-            '_meta': {'start': str(start), 'end': str(end), 'checksum': checksum},
-            'result': result
-        }
+        result_summary_json=sanitized,
+        checksum=str(checksum) if checksum is not None else None
     )
     db.add(newrow)
-    db.commit()
-    db.refresh(newrow)
+    try:
+        db.commit()
+        db.refresh(newrow)
+    except IntegrityError:
+        db.rollback()
+        logger.exception("IntegrityError while inserting calc_run")
+        raise
     return newrow.id

@@ -2,18 +2,20 @@ from fastapi import FastAPI, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from typing import Optional
-from datetime import datetime
+from typing import Optional, Dict, Any
+from datetime import datetime, date, timedelta
 from decimal import Decimal
 from starlette.requests import Request
 from fastapi import UploadFile, File, Form
 import io
 import csv
 from dateutil import parser as _dt_parser
+from copy import deepcopy
 import time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import NoResultFound, IntegrityError
 import sys, os
 import json
 import logging
@@ -26,7 +28,7 @@ from core.models import Customer, MeterReading
 from core.database import get_db
 from core.services.calc import calculate_bill, upsert_calc_run
 from core.services.checksum import compute_checksum
-from core.models import CalcRun, TariffVersion
+from core.models import CalcRun, TariffVersion, TariffPlan, Invoice
 from core.safe_eval import DEFAULT_FUNCTIONS, ALLOWED_VAR_NAMES
 
 import ast
@@ -109,6 +111,8 @@ class CalcStoreRequest(BaseModel):
     start: datetime
     end: datetime
     force: Optional[bool] = False
+    plan_name: Optional[str] = None   
+
 
 # Add OPTIONS handlers for CORS preflight
 @app.options("/validate")
@@ -213,21 +217,151 @@ async def upload_meter(file: UploadFile = File(...), customer_id: int | None = F
 
     return {"customer_id": customer.id, "inserted": inserted, "file_filename": file.filename}
 
+def merge_variant_into_tariff(canonical: Dict[str, Any], variant_key: str) -> Dict[str, Any]:
+    """
+    Return a *new* tariff JSON (deepcopy) that has the variant overrides applied.
+    This supports:
+      - overrides.components: list of small component overrides (identified by id) -> find in canonical['components']
+      - variant may include time_bands overrides
+    Strategy:
+      - deep copy canonical
+      - find variant metadata at canonical['meta']['variants'][variant_key]
+      - for each override component, find matching id in canonical['components'] and update fields,
+        or append the override if not found.
+      - override time_bands/time_zone if present.
+    This is intentionally conservative: it only replaces fields present in the override entry.
+    """
+    merged = deepcopy(canonical or {})
+    if not merged:
+        return merged
+    meta = merged.get("meta", {}) or {}
+    variants = meta.get("variants", {}) or {}
+    variant = variants.get(variant_key)
+    if not variant:
+        return merged
+
+    overrides = variant.get("overrides", {}) or {}
+    comp_overrides = overrides.get("components", []) or []
+
+    # Ensure canonical components list exists
+    components = merged.get("components", []) or []
+    components_by_id = {c.get("id"): c for c in components if isinstance(c, dict) and c.get("id")}
+
+    # Apply/merge component overrides
+    for o in comp_overrides:
+        if not isinstance(o, dict):
+            continue
+        cid = o.get("id")
+        if not cid:
+            continue
+        base = components_by_id.get(cid)
+        if base:
+            # merge fields present in the override into the base component
+            for k, v in o.items():
+                # skip id (unchanged)
+                if k == "id":
+                    continue
+                # if nested dict/list, replace — this mirrors variant intent (overrides)
+                base[k] = deepcopy(v)
+            components_by_id[cid] = base
+        else:
+            # add new component override if not present
+            components.append(deepcopy(o))
+            components_by_id[cid] = o
+
+    # Rebuild components list preserving original ordering but applying updates
+    merged_components = []
+    known_ids = set()
+    for c in components:
+        cid = c.get("id")
+        if cid and cid in components_by_id:
+            merged_components.append(components_by_id[cid])
+            known_ids.add(cid)
+        else:
+            merged_components.append(c)
+    # add any components_by_id not already present
+    for cid, comp in components_by_id.items():
+        if cid not in known_ids:
+            merged_components.append(comp)
+
+    merged["components"] = merged_components
+
+    # Merge time_bands if present in variant (replace full bands if provided)
+    if "time_bands" in variant:
+        merged["time_bands"] = deepcopy(variant.get("time_bands", []))
+
+    # Merge any top-level metadata fields that the variant wants to override (non-destructive)
+    for topk in ("time_zones", "time_zone", "time_zones", "meta"):
+        if topk in variant:
+            merged[topk] = deepcopy(variant[topk])
+
+    return merged
+
+
 @app.post("/calculate")
 def calculate_and_store(req: CalcStoreRequest, db: Session = Depends(get_db)):
-    logger.info(f"API: Calculate request received - customer: {req.customer_id}, tariff: {req.tariff_version_id}, period: {req.start} to {req.end}, force: {req.force}")
-    
-    # Compute checksum to avoid unnecessary recomputation
-    checksum = compute_checksum(db, req.customer_id, req.tariff_version_id, req.start, req.end)
-    logger.info(f"API: Computed checksum: {checksum}")
-    
-    result = calculate_bill(db, req.customer_id, req.tariff_version_id, req.start, req.end)
+    tariff_override = None
+    if getattr(req, "plan_name", None):
+        tv_row = db.get(TariffVersion, req.tariff_version_id)
+        if not tv_row:
+            raise HTTPException(status_code=404, detail=f"Tariff version {req.tariff_version_id} not found")
+        canonical = tv_row.canonical_json or {}
+        merged = merge_variant_into_tariff(canonical, req.plan_name)
+        logger.info(f"API: Using merged tariff for plan {req.plan_name} (tariff_version {req.tariff_version_id})")
+        tariff_override = merged
+
+    # Pass tariff_override into calculate_bill — update calculate_bill signature to accept this optional override.
+    # If calculate_bill doesn't yet accept an override you'll need to add it as described below.
+    result = calculate_bill(db, req.customer_id, req.tariff_version_id, req.start, req.end, tariff_override=tariff_override)
     logger.info(f"API: Calculation result - total_cost: {result.get('total_cost', 'N/A')}")
-    
-    run_id = upsert_calc_run(db, req.customer_id, req.tariff_version_id, req.start, req.end, checksum, result, req.force)
+
+    # --- compute deterministic checksum string (calls your checksum helper) ---
+    try:
+        checksum_value = compute_checksum(db, req.customer_id, req.tariff_version_id, req.start, req.end)
+        logger.info("API: Computed checksum: %s", checksum_value)
+    except Exception as e:
+        # defensive: log but continue with a fallback checksum (str of result)
+        logger.exception("Failed to compute checksum, falling back to hashing result: %s", e)
+        # fallback deterministic-ish alternative (avoid storing module objects)
+        checksum_value = str(hash(json.dumps(result, sort_keys=True, default=str)))
+
+    try:
+        run_id = upsert_calc_run(db, req.customer_id, req.tariff_version_id, req.start, req.end, checksum_value, result, req.force)
+    except ValueError as ve:
+        # Missing tariff_version: respond 400 and include the message
+        logger.warning("upsert_calc_run failed due to missing tariff/version: %s", ve)
+        raise HTTPException(status_code=400, detail=str(ve))
+    except IntegrityError as ie:
+        logger.exception("Database integrity error while storing calc_run: %s", ie)
+        raise HTTPException(status_code=500, detail="Database integrity error while storing calc_run")
+
+    invoice_id = None
+    try:
+        # Define a due date 14 days from today
+        today = date.today()
+        due_date = today + timedelta(days=14)
+        total_cost_decimal = Decimal(str(result.get("total_cost", 0.0)))
+
+        invoice = Invoice(
+            customer_id=req.customer_id,
+            calc_run_id=run_id,
+            issue_date=today,
+            due_date=due_date,
+            total_amount=total_cost_decimal
+        )
+        db.add(invoice)
+        db.commit()
+        db.refresh(invoice)
+        invoice_id = invoice.id
+        logger.info(f"API: Created Invoice ID: {invoice_id} for CalcRun ID: {run_id}")
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to create Invoice for CalcRun {run_id}: {e}")
+        invoice_id = None # Ensure it remains None if creation fails
+
     logger.info(f"API: Stored calc_run_id: {run_id}")
-    
-    return {"calc_run_id": run_id, **result}
+    # Update the return statement to include the invoice_id
+    return {"calc_run_id": run_id, "invoice_id": invoice_id, **result}
 
 
 # Tariff validation endpoint
@@ -311,7 +445,6 @@ def validate_tariff(tariff: Dict[str, Any]):
         return {"valid": False, "errors": errors}
     return {"valid": True}
 
-# Upload tariff endpoint - validates then saves to database
 @app.post("/upload-tariff")
 def upload_tariff(tariff: Dict[str, Any], db: Session = Depends(get_db)):
     """
@@ -330,16 +463,27 @@ def upload_tariff(tariff: Dict[str, Any], db: Session = Depends(get_db)):
     
     # If valid, save to database
     try:
-        # Create new tariff version
+
+        default_plan = db.execute(select(TariffPlan).where(TariffPlan.name == "default")).scalars().first()
+        if default_plan is None:
+            default_plan = TariffPlan(name="default", region_id=None, description="Auto-created default tariff plan")
+            db.add(default_plan)
+            db.commit()
+            db.refresh(default_plan)
+        
+        # Save tariff version referencing default_plan
         tariff_version = TariffVersion(
-            tariff_plan_id=1,  # You might want to make this dynamic
-            version=1,  # Integer version number
+            # Use default_plan.id if found/created, otherwise fall back to 1
+            tariff_plan_id=default_plan.id if default_plan else 1, 
+            version=1,
             canonical_json=tariff,
             uploaded_by="api_upload",
             effective_from=datetime.strptime(tariff.get("effective_from", "2024-01-01"), "%Y-%m-%d").date(),
-            effective_to=None,  # No end date by default
+            effective_to=None,
             created_at=datetime.now()
         )
+
+        
         logger.debug(f"Attempting to add tariff with effective_from: {tariff_version.effective_from}") 
         db.add(tariff_version)
         db.commit()
@@ -351,8 +495,8 @@ def upload_tariff(tariff: Dict[str, Any], db: Session = Depends(get_db)):
         
         return JSONResponse(content={
                 "success": True,
-                "tariff_version_id": new_tariff_id, # Use simple variable
-                "message": f"Tariff uploaded and saved successfully with ID: {new_tariff_id}" # Use simple variable
+                "tariff_version_id": new_tariff_id,
+                "message": f"Tariff uploaded and saved successfully with ID: {new_tariff_id}"
             }, status_code=200)
         
     except Exception as e:
@@ -414,6 +558,34 @@ def get_customer_bills(
             detail=f"Internal server error: {str(e)}"
         )
         
+@app.get("/tariffs/{tariff_version_id}/plans")
+def list_tariff_plans(tariff_version_id: int, db: Session = Depends(get_db)):
+    """
+    Return plan/variant details for a specific tariff_version.
+    Each plan contains: plan_key (variant name), description, and the component ids that the plan activates/overrides.
+    """
+    row = db.get(TariffVersion, tariff_version_id)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Tariff version {tariff_version_id} not found")
+    cj = row.canonical_json or {}
+    meta = cj.get("meta", {}) or {}
+    variants = meta.get("variants", {}) or {}
+
+    plans = []
+    for key, v in variants.items():
+        desc = v.get("description") or ""
+        overrides = v.get("overrides", {}) or {}
+        comp_overrides = overrides.get("components", []) or []
+        component_ids = [c.get("id") for c in comp_overrides if isinstance(c, dict) and c.get("id")]
+        # if variant references time_bands, include a short summary flag
+        has_timebands = bool(v.get("time_bands"))
+        plans.append({
+            "plan_key": key,
+            "description": desc,
+            "component_ids": component_ids,
+            "has_timebands": has_timebands,
+        })
+    return {"tariff_version_id": tariff_version_id, "plans": plans}
         
 @app.get("/tariffs")
 def list_tariffs(db: Session = Depends(get_db)):

@@ -1,10 +1,10 @@
-// frontend/src/pages/ProcessData.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Box, Button, Typography, Paper, Stack, TextField, Alert, CircularProgress, Card, CardContent, Divider, MenuItem, FormControl, InputLabel, Select } from '@mui/material';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { useNavigate } from 'react-router-dom';
-import { calculateInvoice } from '../utils/api';
+import { calculateInvoice, listTariffPlans } from '../utils/api'; // <-- added listTariffPlans import
+import { loadTariffsIndex } from '../utils/tariffLoader';
 
 export default function ProcessData() {
   const navigate = useNavigate();
@@ -16,6 +16,11 @@ export default function ProcessData() {
   const [selectedPlanFile, setSelectedPlanFile] = useState('');
   const [selectedPlanTvId, setSelectedPlanTvId] = useState(null);
 
+  // NEW: variant/plan keys (from tariff meta.variants)
+  const [availablePlans, setAvailablePlans] = useState([]);
+  const [selectedVariantKey, setSelectedVariantKey] = useState('');
+
+  const [rawCalcResponse, setRawCalcResponse] = useState(null);
   const [currentStep, setCurrentStep] = useState(0);
   const [customProvider, setCustomProvider] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -26,6 +31,8 @@ export default function ProcessData() {
   const [results, setResults] = useState(null);
   const [error, setError] = useState('');
   const [uploadedCustomerId, setUploadedCustomerId] = useState(null);
+  const _isFirstProviderEffect = useRef(true);
+  const [loadingTariffs, setLoadingTariffs] = useState(true);
 
   useEffect(() => {
     const today = new Date();
@@ -34,53 +41,140 @@ export default function ProcessData() {
     setStartDate(oneMonthAgo.toISOString().split('T')[0]);
     setEndDate(today.toISOString().split('T')[0]);
 
-    // check for uploaded customer id (DataUpload saved it)
     const cid = sessionStorage.getItem('uploadedCustomerId');
     if (cid) setUploadedCustomerId(cid);
 
-    // Load tariff index produced by the upload script
-    fetch('/tariffs_index.json', { cache: 'no-store' })
-      .then(res => res.ok ? res.json() : Promise.reject(new Error('tariff index not found')))
-      .then(data => {
-        setTariffIndex(data || {});
-        const providers = Object.keys(data || {});
-        setProvidersList(providers);
-        // restore previous selection if present
+    let mounted = true;
+    setLoadingTariffs(true);
+
+    loadTariffsIndex().then(({source, data}) => {
+      if (!mounted) return;
+      console.log('[ProcessData] loadTariffsIndex source:', source, 'data sample:', (Array.isArray(data) && data[0]) || null);
+
+      const entries = Array.isArray(data) ? data : (Array.isArray(data?.tariffs) ? data.tariffs : []);
+      console.log('[ProcessData] parsed tariffs entries length:', Array.isArray(entries) ? entries.length : 'NOT_ARRAY');
+      console.log('[ProcessData] entries sample:', entries && entries[0]);
+      console.log('[ProcessData] whole payload keys:', Object.keys(data || {}));
+      if (!entries.length) {
+        const maybeArray = Object.values(data || {}).find(v => Array.isArray(v));
+        if (Array.isArray(maybeArray)) {
+          console.log('[ProcessData] Found tariffs array at nested key, using that.');
+          entries.push(...maybeArray);
+        }
+      }
+
+      const index = {};
+      for (const t of entries) {
+        if (!t) continue;
+        const provider = (t.provider && String(t.provider).trim()) || 'Unknown';
+        if (!index[provider]) index[provider] = [];
+        index[provider].push({
+          file: t.tariff_version_id ? String(t.tariff_version_id) : (t.file || ''),
+          tariff_version_id: t.tariff_version_id || null,
+          tariff_code: t.tariff_code || t.code || '',
+          provider: t.provider || '',
+          version: t.version || t.effective_from || '',
+          effective_from: t.effective_from || null,
+        });
+      }
+
+      setTariffIndex(index);
+
+      const providers = Object.keys(index).sort();
+      setProvidersList(providers);
+
+      const prevProvider = localStorage.getItem('selectedTariffProvider');
+      if (prevProvider && providers.includes(prevProvider)) {
+        setSelectedProvider(prevProvider);
+        setPlansForProvider(index[prevProvider] || []);
         const prevTv = localStorage.getItem('selectedTariffVersion');
-        const prevProvider = localStorage.getItem('selectedTariffProvider');
-        if (prevProvider && providers.includes(prevProvider)) {
-          setSelectedProvider(prevProvider);
-          const plans = data[prevProvider] || [];
-          setPlansForProvider(plans);
-          if (prevTv) {
-            // try to find plan file / tv id in this provider
-            const found = plans.find(p => String(p.tariff_version_id) === String(prevTv) || p.file === prevTv);
+        if (prevTv) {
+          const found = (index[prevProvider] || []).find(p => String(p.tariff_version_id) === String(prevTv) || p.file === prevTv);
+          if (found) {
+            setSelectedPlanFile(found.file);
+            setSelectedPlanTvId(found.tariff_version_id);
+          }
+        }
+      } else if (providers.length > 0) {
+        const first = providers[0];
+        setSelectedProvider(first);
+        setPlansForProvider(index[first] || []);
+        const prevTv = localStorage.getItem('selectedTariffVersion');
+        if (prevTv) {
+          for (const prov of providers) {
+            const found = (index[prov] || []).find(p => String(p.tariff_version_id) === String(prevTv) || p.file === prevTv);
             if (found) {
+              setSelectedProvider(prov);
+              setPlansForProvider(index[prov] || []);
               setSelectedPlanFile(found.file);
               setSelectedPlanTvId(found.tariff_version_id);
+              break;
             }
           }
         }
-      })
-      .catch(() => {
-        // index not present — continue with empty index (UI will still allow manual provider selection)
-        setTariffIndex({});
-        setProvidersList([]);
-      });
+      } else {
+        console.warn('[ProcessData] No tariffs returned from backend. payload keys:', Object.keys(data || {}), 'payload preview:', data);
+      }
+    })
+    .catch(err => {
+      if (!mounted) return;
+      console.warn('Failed to load tariffs', err);
+    })
+    .finally(() => {
+      if (mounted) setLoadingTariffs(false);
+    });
+
+    return () => { mounted = false; };
   }, []);
 
-  // update plans when provider changes
+  // When provider changes, update available plans list
   useEffect(() => {
     if (selectedProvider && tariffIndex[selectedProvider]) {
       setPlansForProvider(tariffIndex[selectedProvider]);
     } else {
       setPlansForProvider([]);
     }
-    setSelectedPlanFile('');
-    setSelectedPlanTvId(null);
+
+    if (_isFirstProviderEffect.current) {
+      _isFirstProviderEffect.current = false;
+    } else {
+      setSelectedPlanFile('');
+      setSelectedPlanTvId(null);
+      // clear variant selection too when user changes provider
+      setAvailablePlans([]);
+      setSelectedVariantKey('');
+    }
   }, [selectedProvider, tariffIndex]);
 
-  // helper to persist selected plan
+  // NEW: when selectedPlanTvId changes, fetch variant / plan list for this tariff version
+  useEffect(() => {
+    let mounted = true;
+    if (!selectedPlanTvId) {
+      setAvailablePlans([]);
+      setSelectedVariantKey('');
+      return;
+    }
+    setAvailablePlans([]);
+    setSelectedVariantKey('');
+
+    (async () => {
+      try {
+        const resp = await listTariffPlans(selectedPlanTvId);
+        if (!mounted) return;
+        // resp.plans is {plan_key, description, component_ids, has_timebands}
+        const plans = Array.isArray(resp.plans) ? resp.plans : [];
+        setAvailablePlans(plans);
+        // if there is a default or single plan, auto-select it
+        if (plans.length === 1) setSelectedVariantKey(plans[0].plan_key);
+      } catch (err) {
+        console.warn('[ProcessData] Failed to load plans for tariff_version', selectedPlanTvId, err);
+        setAvailablePlans([]);
+      }
+    })();
+
+    return () => { mounted = false; };
+  }, [selectedPlanTvId]);
+
   function persistSelectedPlan(provider, planObj) {
     if (planObj && planObj.tariff_version_id) {
       localStorage.setItem('selectedTariffVersion', String(planObj.tariff_version_id));
@@ -88,7 +182,6 @@ export default function ProcessData() {
       setSelectedPlanTvId(planObj.tariff_version_id);
       setSelectedPlanFile(planObj.file || '');
     } else {
-      // if no backend ID available, persist file (so devs can reference)
       if (planObj && planObj.file) {
         localStorage.setItem('selectedTariffVersion', planObj.file);
         localStorage.setItem('selectedTariffProvider', provider || '');
@@ -98,8 +191,9 @@ export default function ProcessData() {
     }
   }
 
-  // calculation — same logic as earlier: prefer real backend calculation if uploadedCustomerId exists
+  // calculation — prefer real backend calculation if uploadedCustomerId exists
   const handleCalculate = async () => {
+    console.log('[ProcessData] Starting calculation with:', { selectedProvider, customProvider, selectedPlanFile, selectedPlanTvId, selectedVariantKey, startDate, endDate, userName, uploadedCustomerId });
     if (!selectedProvider && !customProvider) {
       setError('Please select or enter a provider.');
       return;
@@ -112,72 +206,111 @@ export default function ProcessData() {
       setError('Please fill all required fields.');
       return;
     }
+
     setError('');
     setLoading(true);
 
     const cid = uploadedCustomerId;
     const tariffVersionId = selectedPlanTvId || localStorage.getItem('selectedTariffVersion') || null;
+    const planNameToSend = selectedVariantKey || null; // <-- pass this to backend
+
+    setCurrentStep(4);
+
+    const startIso = (() => {
+      try { return new Date(startDate + 'T00:00:00').toISOString(); } catch (e) { return startDate; }
+    })();
+    const endIso = (() => {
+      try { return new Date(endDate + 'T00:00:00').toISOString(); } catch (e) { return endDate; }
+    })();
 
     if (cid && tariffVersionId) {
       try {
-        const calc = await calculateInvoice(cid, tariffVersionId, startDate, endDate);
-        // normalize and push to results (same shape used later)
-        const usage = Number(calc.total_usage || calc.total_units || 0);
-        const totalCost = Number(calc.total_cost || calc.total || 0);
-        const usageBreakdown = [];
-        if (calc.peak_usage) usageBreakdown.push({ period: 'Peak Hours', units: calc.peak_usage, rate: 0, cost: 0 });
-        if (calc.off_peak_usage) usageBreakdown.push({ period: 'Off-Peak', units: calc.off_peak_usage, rate: 0, cost: 0 });
-        const componentBreakdown = {};
-        if (calc.breakdown && typeof calc.breakdown === 'object') {
-          Object.entries(calc.breakdown).forEach(([k, v]) => {
-            componentBreakdown[k] = {
-              units_used: v.units_used || v.units || 0,
-              unit_label: v.unit_label || v.uom || '',
-              cost: Number(v.cost || 0),
-            };
-          });
-        }
+        console.log('[ProcessData] calling calculateInvoice', { cid, tariffVersionId, startIso, endIso, planNameToSend });
+        // PASS planNameToSend as the 6th param to calculateInvoice
+        const calc = await calculateInvoice(cid, tariffVersionId, startIso, endIso, /*debug*/ false, planNameToSend);
+        console.log('[ProcessData] backend calc response:', calc);
+
+        setRawCalcResponse(calc);
+
+        const raw = calc || {};
+        const payload = raw.result || raw.invoice || raw;
+
+        const usage = Number(payload.total_usage ?? payload.total_units ?? payload.total ?? 0);
+        const totalCost = Number(payload.total_cost ?? payload.total ?? 0);
+        const peakUsage = Number(payload.peak_usage ?? payload.peak ?? 0);
+        const offPeakUsage = Number(payload.off_peak_usage ?? payload.offpeak ?? 0);
+        const shoulderUsage = Number(payload.shoulder_usage ?? payload.shoulder ?? 0);
+
         const invoiceLike = {
           customerId: cid,
-          customerName: `Customer ${cid}`,
+          customerName: payload.customer_name || payload.customerName || `Customer ${cid}`,
           totalUnits: usage,
           totalCost: totalCost,
-          currency: calc.currency || 'AUD',
+          currency: payload.currency || 'AUD',
           billingPeriod: `${startDate} to ${endDate}`,
-          usageBreakdown,
-          componentBreakdown,
-          savings: calc.savings || 0,
-          efficiency: calc.efficiency || 85,
-          calcRunId: calc.calc_run_id || calc.calc_run || null,
+          usageBreakdown: payload.usageBreakdown || payload.breakdown || [],
+          componentBreakdown: payload.breakdown || {},
+          savings: Number(payload.savings ?? payload.money_saved ?? 0),
+          efficiency: payload.efficiency ?? 0,
+          calcRunId: payload.calc_run_id ?? payload.calc_run ?? payload.calcRunId ?? null,
         };
 
-        setResults({
+        const resultsObj = {
           customerId: cid,
+          customerName: invoiceLike.customerName,
           usage,
-          unitPrice: calc.unit_price || 0.28,
+          unitPrice: payload.unit_price ?? 0.28,
           charges: totalCost,
-          lossFactor: calc.loss_factor || 1.06,
+          lossFactor: payload.loss_factor ?? 1.0,
           totalExGST: totalCost,
           total: totalCost,
           providerDisplay: selectedProvider || customProvider,
           formattedPeriod: `${new Date(startDate).toLocaleDateString()} - ${new Date(endDate).toLocaleDateString()}`,
-          peakUsage: calc.peak_usage || 0,
-          offPeakUsage: calc.off_peak_usage || 0,
-          peakRate: 0.35,
-          offPeakRate: 0.22,
-          moneySaved: calc.savings || 0,
+          peakUsage,
+          offPeakUsage,
+          shoulderUsage,
+          peakRate: payload.peak_rate ?? payload.peakRate ?? 0.35,
+          offPeakRate: payload.off_peak_rate ?? payload.offPeakRate ?? 0.22,
+          moneySaved: invoiceLike.savings,
           invoiceLike,
-        });
+          calcRunId: invoiceLike.calcRunId,
+          componentBreakdown: invoiceLike.componentBreakdown,
+        };
+
+        setResults(resultsObj);
+
+        // PERSIST the invoice-like payload so Analysis can read it
+        try {
+          const toPersist = {
+            customerId: invoiceLike.customerId,
+            customerName: invoiceLike.customerName,
+            totalUnits: invoiceLike.totalUnits,
+            totalCost: invoiceLike.totalCost,
+            currency: invoiceLike.currency,
+            billingPeriod: invoiceLike.billingPeriod,
+            usageBreakdown: Array.isArray(invoiceLike.usageBreakdown) ? invoiceLike.usageBreakdown : [],
+            componentBreakdown: invoiceLike.componentBreakdown || {},
+            savings: invoiceLike.savings || 0,
+            efficiency: invoiceLike.efficiency || 0,
+            calcRunId: invoiceLike.calcRunId || null
+          };
+          localStorage.setItem('invoiceData', JSON.stringify(toPersist));
+          sessionStorage.setItem('invoiceData', JSON.stringify(toPersist));
+          console.log('[ProcessData] persisted invoiceData to storage');
+        } catch (err) {
+          console.warn('Failed to persist invoice to storage', err);
+        }
 
         setLoading(false);
         setCurrentStep(5);
         return;
       } catch (err) {
-        console.warn('Backend calculate failed or returned error, falling back to simulation', err);
+        console.error('[ProcessData] Backend calculate failed or returned error, falling back to simulation', err);
+        // fall through to simulation fallback
       }
     }
 
-    // fallback simulation (same as before)
+    // fallback simulation (same as before) — keep persistence too
     setTimeout(() => {
       const sDate = new Date(startDate);
       const eDate = new Date(endDate);
@@ -224,12 +357,33 @@ export default function ProcessData() {
       };
 
       setResults(sim);
+
+      // persist simulated invoice for Analysis page too
+      try {
+        const toPersist = {
+          customerId: sim.invoiceLike.customerId,
+          customerName: sim.invoiceLike.customerName,
+          totalUnits: sim.invoiceLike.totalUnits,
+          totalCost: sim.invoiceLike.totalCost,
+          currency: sim.invoiceLike.currency,
+          billingPeriod: sim.invoiceLike.billingPeriod,
+          usageBreakdown: sim.invoiceLike.usageBreakdown,
+          componentBreakdown: sim.invoiceLike.componentBreakdown || {},
+          savings: sim.invoiceLike.savings || 0,
+          efficiency: sim.invoiceLike.efficiency || 0,
+          calcRunId: sim.invoiceLike.calcRunId || null
+        };
+        localStorage.setItem('invoiceData', JSON.stringify(toPersist));
+        sessionStorage.setItem('invoiceData', JSON.stringify(toPersist));
+      } catch (err) {
+        console.warn('Failed to persist simulated invoice', err);
+      }
+
       setLoading(false);
       setCurrentStep(5);
     }, 1200);
   };
 
-  // UI: provider dropdown + plan dropdown + existing flow
   const providers = providersList.length ? providersList : ['Origin Energy', 'AGL', 'Shell Energy', 'Other'];
 
   const renderStepContent = () => {
@@ -253,14 +407,13 @@ export default function ProcessData() {
               )}
 
               <FormControl size="small" sx={{ minWidth: 300 }}>
-                <InputLabel>Plan</InputLabel>
+                <InputLabel>Plan (tariff version)</InputLabel>
                 <Select
                   label="Plan"
                   value={selectedPlanFile || String(selectedPlanTvId || '')}
                   onChange={(e) => {
                     const val = e.target.value;
-                    // find plan either by file or by tv id
-                    const plan = (plansForProvider || []).find(p => p.file === val || String(p.tariff_version_id) === String(val));
+                    const plan = (plansForProvider || []).find(p => String(p.file) === String(val) || String(p.tariff_version_id) === String(val));
                     setSelectedPlanFile(plan?.file || '');
                     setSelectedPlanTvId(plan?.tariff_version_id || null);
                     persistSelectedPlan(selectedProvider, plan || { file: val });
@@ -274,6 +427,28 @@ export default function ProcessData() {
                 </Select>
               </FormControl>
             </Stack>
+
+            {/* NEW: Variant / Plan select (if tariff meta has variants) */}
+            {availablePlans.length > 0 && (
+              <Paper elevation={1} sx={{ p: 2, width: '100%', maxWidth: 720, mb: 2 }}>
+                <Typography variant="subtitle2" sx={{ mb: 1 }}>Choose variant / plan for this tariff (optional)</Typography>
+                <FormControl size="small" sx={{ minWidth: 360 }}>
+                  <InputLabel>Variant / Plan</InputLabel>
+                  <Select
+                    label="Variant / Plan"
+                    value={selectedVariantKey}
+                    onChange={(e) => setSelectedVariantKey(e.target.value)}
+                  >
+                    <MenuItem value="">(Use default merged tariff)</MenuItem>
+                    {availablePlans.map(p => (
+                      <MenuItem key={p.plan_key} value={p.plan_key}>
+                        {p.plan_key} {p.description ? ` — ${p.description}` : ''}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Paper>
+            )}
 
             <Stack direction="row" spacing={2} justifyContent="center">
               <Button variant="outlined" onClick={() => setCurrentStep(0)}>Back</Button>
@@ -336,66 +511,127 @@ export default function ProcessData() {
                   <Typography variant="body1">Customer ID: {results.customerId}</Typography>
                   <Typography variant="body1">Billing Period: {results.formattedPeriod}</Typography>
                   <Typography variant="body1">Total Units: {results.usage}</Typography>
-                </CardContent></Card>
+                </CardContent>
+                </Card>
+                {/* Usage Breakdown */}
+                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
+                  <CardContent sx={{ pb: 2 }}>
+                    <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
+                      Usage Breakdown:
+                    </Typography>
+                    
+                    {/* Peak Hours */}
+                    <Box sx={{ 
+                      backgroundColor: '#FFF3E0', 
+                      p: 2.5, 
+                      borderRadius: 2, 
+                      mb: 2,
+                      border: '1px solid #FFE0B2'
+                    }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Box>
+                          <Typography variant="h6" sx={{ fontWeight: 600, color: '#E65100' }}>
+                            Peak Hours
+                          </Typography>
+                          <Typography variant="body2" sx={{ color: '#BF360C', mt: 0.5 }}>
+                            {results.peakUsage} kWh @ ${results.peakRate.toFixed(2)}/kWh
+                          </Typography>
+                        </Box>
+                        <Typography variant="h6" sx={{ fontWeight: 700, color: '#E65100' }}>
+                          ${(results.peakUsage * results.peakRate).toFixed(2)}
+                        </Typography>
+                      </Box>
+                    </Box>
 
-                {/* Usage / Components etc (same as earlier) */}
-                {/* ... keep the same presentational blocks as in your previous ProcessData file ... */}
+                    {/* Off-Peak */}
+                    <Box sx={{ 
+                      backgroundColor: '#FFF3E0', 
+                      p: 2.5, 
+                      borderRadius: 2,
+                      border: '1px solid #FFE0B2'
+                    }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Box>
+                          <Typography variant="h6" sx={{ fontWeight: 600, color: '#E65100' }}>
+                            Off-Peak
+                          </Typography>
+                          <Typography variant="body2" sx={{ color: '#BF360C', mt: 0.5 }}>
+                            {results.offPeakUsage} kWh @ ${results.offPeakRate.toFixed(2)}/kWh
+                          </Typography>
+                        </Box>
+                        <Typography variant="h6" sx={{ fontWeight: 700, color: '#E65100' }}>
+                          ${(results.offPeakUsage * results.offPeakRate).toFixed(2)}
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </CardContent>
+                </Card>
+
+                {/* Total Amount Due */}
+                <Card elevation={3} sx={{ 
+                  background: 'linear-gradient(135deg, #FF8F00 0%, #FF6F00 100%)',
+                  color: 'white'
+                }}>
+                  <CardContent sx={{ textAlign: 'center', py: 4 }}>
+                    <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>
+                      Total Amount Due
+                    </Typography>
+                    <Typography variant="h3" sx={{ fontWeight: 700, letterSpacing: '0.5px' }}>
+                      AUD {results.total.toFixed(2)}
+                    </Typography>
+                  </CardContent>
+                </Card>
+
+                {/* Money Saved */}
+                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
+                  <CardContent sx={{ textAlign: 'center', py: 3 }}>
+                    <Typography variant="h6" sx={{ fontWeight: 600, color: '#2E7D32', mb: 1 }}>
+                      Money Saved
+                    </Typography>
+                    <Typography variant="h4" sx={{ fontWeight: 700, color: '#388E3C' }}>
+                      ${results.moneySaved}.00
+                    </Typography>
+                  </CardContent>
+                </Card>
+
+                {/* Additional Details */}
+                <Card elevation={2} sx={{ backgroundColor: '#fff' }}>
+                  <CardContent>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+                      Calculation Details:
+                    </Typography>
+                    <Stack spacing={1}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Provider:</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{results.providerDisplay}</Typography>
+                      </Box>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Base Charges:</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>${results.charges.toFixed(2)}</Typography>
+                      </Box>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Loss Factor:</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>{results.lossFactor.toFixed(2)}</Typography>
+                      </Box>
+                      <Divider sx={{ my: 1 }} />
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography variant="body2">Total (Ex. GST):</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>${results.totalExGST.toFixed(2)}</Typography>
+                      </Box>
+                    </Stack>
+                  </CardContent>
+                </Card>
+
+                {/* Action Buttons */}
+                <Stack direction="row" spacing={2} justifyContent="center" sx={{ mt: 3 }}>
+                  <Button variant="outlined" color="warning" onClick={() => setCurrentStep(0)} size="large">
+                    Start Over
+                  </Button>
+                  <Button variant="contained" color="warning" onClick={() => navigate('/analysis')} size="large">
+                    Next: View Full Analysis
+                  </Button>
+                </Stack>
                 <Box sx={{ textAlign: 'center', mt: 2 }}>
-                  <Button variant="outlined" onClick={() => { setCurrentStep(0); setResults(null); }}>Start Over</Button>
-                  <Button variant="contained" onClick={() => {
-
-                    localStorage.setItem('selectedTariffVersion', String(selectedPlanTvId || selectedPlanFile));
-                    localStorage.setItem('selectedTariffProvider', String(selectedProvider || customProvider));
-
-                    try {
-                      // Build canonical invoice object (normalize fields)
-                      const invoiceToSave = results?.invoiceLike || {
-                        customerId: results?.customerId || null,
-                        customerName: results?.customerName || `Customer ${results?.customerId || ''}`,
-                        totalUnits: results?.usage ?? results?.total_units ?? 0,
-                        totalCost: Number(results?.total ?? results?.totalCost ?? 0),
-                        currency: results?.currency || 'AUD',
-                        billingPeriod: results?.formattedPeriod || `${startDate} to ${endDate}`,
-                        usageBreakdown: (results?.invoiceLike?.usageBreakdown) || [
-                          { period: 'Peak Hours', units: results?.peakUsage ?? 0, rate: results?.peakRate ?? 0, cost: (results?.peakUsage ?? 0) * (results?.peakRate ?? 0) },
-                          { period: 'Off-Peak', units: results?.offPeakUsage ?? 0, rate: results?.offPeakRate ?? 0, cost: (results?.offPeakUsage ?? 0) * (results?.offPeakRate ?? 0) },
-                        ],
-                        componentBreakdown: results?.componentBreakdown || {},
-                        savings: results?.moneySaved ?? results?.savings ?? 0,
-                        efficiency: results?.efficiency ?? 0,
-                        calcRunId: results?.calcRunId ?? results?.calc_run_id ?? null,
-                      };
-
-                      // Add snake_case aliases to reduce mismatch risk
-                      const invoiceWithAliases = {
-                        ...invoiceToSave,
-                        total_units: invoiceToSave.totalUnits,
-                        total_cost: invoiceToSave.totalCost,
-                        billing_period: invoiceToSave.billingPeriod,
-                        customer_id: invoiceToSave.customerId,
-                      };
-
-                      localStorage.setItem('invoiceData', JSON.stringify(invoiceWithAliases));
-                      localStorage.setItem('invoice', JSON.stringify(invoiceWithAliases));
-                      localStorage.setItem('analysisData', JSON.stringify(results || {}));
-
-                      // Keep a session flag too (optional)
-                      sessionStorage.setItem('lastSavedInvoiceKey', 'invoiceData');
-
-                      console.log('[ProcessData] Saved invoice to localStorage (keys: invoiceData, invoice, analysisData)');
-
-                      // persist chosen plan as well (keep existing behavior)
-                      localStorage.setItem('selectedTariffVersion', String(selectedPlanTvId || selectedPlanFile || ''));
-                      localStorage.setItem('selectedTariffProvider', String(selectedProvider || customProvider || ''));
-
-                      console.log('[ProcessData] Saved invoice to sessionStorage (keys: invoiceData, invoice, analysisData):', invoiceWithAliases);
-                    } catch (e) {
-                      console.error('[ProcessData] Failed to save invoice to sessionStorage', e);
-                    }
-
-                    // now navigate to analysis
-                    navigate('/analysis');
-                  }}>Next: View Full Analysis</Button>
                 </Box>
               </Stack>
             )}
