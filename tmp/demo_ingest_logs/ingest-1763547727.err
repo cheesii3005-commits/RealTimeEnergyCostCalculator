@@ -1,0 +1,19 @@
+/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py:2: SyntaxWarning: invalid escape sequence '\ '
+  """
+2025-11-19 21:22:07,265 INFO Starting stream: csv=current/src/data/Sample Meter Data.cleaned.csv base=http://127.0.0.1:8000 delay=5.0 customer_id=10 rebase_start=2023-01-08T00:00:00+10:00 shift_days=None limit=288
+2025-11-19 21:22:07,265 INFO Rebasing: first CSV ts 2023-08-01T00:00:00+10:00 -> desired start 2023-01-08T00:00:00+10:00 (delta -205 days, 0:00:00)
+2025-11-19 21:22:07,271 INFO sent 2023-01-08T00:00:00+10:00 status 200
+2025-11-19 21:22:12,288 INFO sent 2023-01-08T00:05:00+10:00 status 200
+2025-11-19 21:22:17,305 INFO sent 2023-01-08T00:10:00+10:00 status 200
+2025-11-19 21:22:22,322 INFO sent 2023-01-08T00:15:00+10:00 status 200
+2025-11-19 21:22:27,328 INFO sent 2023-01-08T00:20:00+10:00 status 200
+2025-11-19 21:22:32,334 INFO sent 2023-01-08T00:25:00+10:00 status 200
+2025-11-19 21:22:37,355 INFO sent 2023-01-08T00:30:00+10:00 status 200
+Traceback (most recent call last):
+  File "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py", line 196, in <module>
+    main()
+  File "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py", line 191, in main
+    stream_csv(args.csv, args.base, args.delay, customer_id=args.customer_id,
+  File "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py", line 174, in stream_csv
+    time.sleep(delay)
+KeyboardInterrupt

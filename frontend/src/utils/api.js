@@ -1,15 +1,10 @@
 // frontend/src/utils/api.js
-// Robust API helper that works across Vite / CRA / static runtime.
-//
-// Priority for API base:
-// 1. runtime global: globalThis.__API_BASE or window.__API_BASE
-// 2. bundler-provided envs (Vite / CRA) if available at build time
-// 3. fallback default: http://127.0.0.1:8000
+// Single consolidated API helper for demo front-end
+// Replace the entire file with this content.
 
-// change to let to allow reassignment
 let API_BASE = 'http://127.0.0.1:8000';
 
-// runtime override (optional)
+// runtime override (globalThis or window)
 try {
   if (typeof globalThis !== 'undefined' && globalThis.__API_BASE) {
     API_BASE = String(globalThis.__API_BASE);
@@ -18,126 +13,98 @@ try {
   }
 } catch (e) { /* ignore */ }
 
-// build-time env for Vite
+// bundler env (Vite / CRA)
 try {
   if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE) {
     API_BASE = String(import.meta.env.VITE_API_BASE);
   }
 } catch (e) {}
-
 try {
-  if (typeof process !== 'undefined' && process && process.env) {
+  if (typeof process !== 'undefined' && process.env) {
     API_BASE = String(process.env.VITE_API_BASE || process.env.REACT_APP_API_BASE || API_BASE);
   }
 } catch (e) {}
 
 API_BASE = String(API_BASE).replace(/\/+$/, "");
-// temporary debug — remove once stable
 console.log('utils/api.js: API_BASE =', API_BASE);
 
-
 /* ---------- helpers ---------- */
-function buildUrl(path) {
+export const BASE_URL = API_BASE;
+
+export function buildUrl(path) {
   if (!path) return API_BASE;
   if (/^https?:\/\//i.test(path)) return path;
   return API_BASE.replace(/\/$/, '') + (path.startsWith('/') ? path : '/' + path);
 }
 
-async function apiCall(path, options = {}) {
-  const url = buildUrl(path);
-  try {
-    const defaultHeaders = { 'Content-Type': 'application/json' };
-    // If the caller passed FormData as body, don't force Content-Type
-    if (options && options.body && typeof FormData !== 'undefined' && options.body instanceof FormData) {
-      delete defaultHeaders['Content-Type'];
-    }
-    const res = await fetch(url, {
-      credentials: 'include',
-      headers: { ...(options.headers || {}), ...defaultHeaders },
-      ...options,
-    });
+// single safeJson used everywhere
+async function safeJson(res) {
+  // read text once
+  const txt = await res.text().catch(() => '');
+  const ct = (res.headers && res.headers.get ? (res.headers.get('content-type') || '') : '');
+  const isJson = ct.toLowerCase().includes('application/json');
 
-    // Read body text early so we can attach it to thrown errors
-    const bodyText = await (async () => {
-      try { return await res.text(); } catch (e) { return ''; }
-    })();
-
-    if (!res.ok) {
-      // Try to parse structured JSON if present
-      let parsed = null;
-      try { parsed = bodyText ? JSON.parse(bodyText) : null; } catch (e) { parsed = null; }
-
-      const err = new Error(`API ${res.status} ${res.statusText}${bodyText ? ' - ' + bodyText.substring(0, 300) : ''}`);
-      // Attach useful extras so callers can inspect
-      err.status = res.status;
-      err.statusText = res.statusText;
-      err.bodyText = bodyText;
-      if (parsed) err.body = parsed;
-      throw err;
+  if (!res.ok) {
+    // try parse JSON error object
+    let parsed = txt;
+    if (isJson) {
+      try { parsed = JSON.parse(txt); } catch (e) { /* ignore */ }
     }
-
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      // parse JSON
-      try { return JSON.parse(await res.text()); } catch (e) { return {}; }
-    }
-    return bodyText;
-  } catch (err) {
-    const e = new Error(`Failed to fetch ${url}: ${err && err.message ? err.message : String(err)}`);
-    e.original = err;
-    // preserve structured details if they exist
-    if (err && (err.body || err.bodyText)) {
-      e.body = err.body || null;
-      e.bodyText = err.bodyText || null;
-      e.status = err.status || null;
-    }
-    throw e;
+    const msg = (parsed && (parsed.detail || parsed.message)) ? (parsed.detail || parsed.message) : (txt || res.statusText);
+    const err = new Error(msg);
+    err.status = res.status;
+    err.body = isJson ? (function(){ try { return JSON.parse(txt); } catch(e){ return txt; } })() : txt;
+    throw err;
   }
+
+  if (isJson) {
+    try { return JSON.parse(txt); } catch (e) { return txt; }
+  }
+  return txt;
 }
 
-/* ---------- exported endpoints (match your backend) ---------- */
+// lower-level generic call, accepts path or absolute url
+async function apiCall(pathOrUrl, options = {}) {
+  const url = /^https?:\/\//i.test(pathOrUrl) ? pathOrUrl : buildUrl(pathOrUrl);
+  const fetchOpts = Object.assign({}, options || {});
 
-export async function validateTariff(tariffData) {
-  return apiCall("/validate", {
-    method: "POST",
-    body: JSON.stringify(tariffData),
-  });
+  // If the caller passed a plain object body (and not FormData), stringify it & set header
+  if (fetchOpts.body && !(fetchOpts.body instanceof FormData) && typeof fetchOpts.body !== 'string') {
+    fetchOpts.body = JSON.stringify(fetchOpts.body);
+    fetchOpts.headers = Object.assign({}, fetchOpts.headers || {}, { 'Content-Type': 'application/json' });
+  }
+
+  // include credentials by default (adjust if causing CORS problems)
+  if (!fetchOpts.credentials) fetchOpts.credentials = 'include';
+
+  const res = await fetch(url, fetchOpts);
+  return safeJson(res);
 }
 
-export async function saveTariff(tariffData) {
-  return apiCall("/upload-tariff", {
-    method: "POST",
-    body: JSON.stringify(tariffData),
-  });
-}
+/* ---------- endpoints ---------- */
 
+// tariffs / plans
 export async function listTariffs() {
   return apiCall('/tariffs', { method: 'GET' });
 }
 
 export async function listTariffPlans(tariffVersionId) {
-  const url = `${API_BASE}/tariffs/${tariffVersionId}/plans`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`listTariffPlans failed: ${res.status} ${txt}`);
-  }
-  return res.json();
+  if (!tariffVersionId) return { plans: [] };
+  const url = buildUrl(`/tariffs/${tariffVersionId}/plans`);
+  const res = await fetch(url, { method: 'GET', credentials: 'include' });
+  return safeJson(res);
 }
 
+// calculate
 export async function calculateInvoice(cid, tvId, startIso, endIso, force = false, planName = null, demoLive = false) {
-  const url = `${API_BASE}/calculate`;
-  const start = (startIso || '').slice(0, 19);
-  const end = (endIso || '').slice(0, 19);
-
+  const url = buildUrl('/calculate');
   const body = {
     customer_id: Number(cid),
     tariff_version_id: Number(tvId),
-    start,
-    end,
-    force: Boolean(force),
+    start: startIso,
+    end: endIso,
+    force: Boolean(force)
   };
-
   if (planName) body.plan_name = planName;
   if (demoLive) body.demo_live = true;
 
@@ -145,60 +112,87 @@ export async function calculateInvoice(cid, tvId, startIso, endIso, force = fals
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    credentials: 'include'
   });
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`calculateInvoice failed: ${res.status} ${txt}`);
-  }
-  return res.json();
+  return safeJson(res);
 }
 
+// preview (polling)
+export async function previewCalculate({ customer_id, tariff_version_id, start, end, plan_name }) {
+  const url = buildUrl('/calculate/preview');
+  return apiCall(url, {
+    method: 'POST',
+    body: { customer_id, tariff_version_id, start, end, plan_name, demo_live: true }
+  });
+}
+
+// run & store invoice
+export async function runCalculateAndStore({ customer_id, tariff_version_id, start, end, force = true, plan_name = null }) {
+  const url = buildUrl('/calculate');
+  return apiCall(url, {
+    method: 'POST',
+    body: { customer_id, tariff_version_id, start, end, force, plan_name, demo_live: true }
+  });
+}
+
+// customers bills
 export async function getCustomerBills(customerId, startDate, endDate, tariffVersionId) {
   const params = new URLSearchParams();
-  if (startDate) params.append("start", new Date(startDate).toISOString());
-  if (endDate) params.append("end", new Date(endDate).toISOString());
-  if (tariffVersionId !== undefined && tariffVersionId !== null) params.append("tariff_version_id", String(tariffVersionId));
-  const suffix = params.toString() ? `?${params.toString()}` : "";
-  return apiCall(`/customers/${customerId}/bills${suffix}`, {
-    method: "GET",
-  });
+  if (startDate) params.set('start', startDate);
+  if (endDate) params.set('end', endDate);
+  if (tariffVersionId) params.set('tariff_version_id', String(tariffVersionId));
+  const suffix = params.toString() ? `?${params.toString()}` : '';
+  return apiCall(`/customers/${customerId}/bills${suffix}`, { method: 'GET' });
 }
 
-// Optional: upload meter data (multipart)
-// Call like: uploadMeterData(formData)
+// upload meter data (FormData)
 export async function uploadMeterData(formData) {
-  const url = buildUrl('/upload-meter');
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      body: formData,
-      credentials: 'include'
-    });
-    if (!res.ok) {
-      let t = '';
-      try { t = await res.text(); } catch {}
-      throw new Error(`Upload failed ${res.status} ${res.statusText}${t ? ' - ' + t : ''}`);
-    }
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) return await res.json();
-    return await res.text();
-  } catch (err) {
-    const e = new Error(`Failed to upload to ${url}: ${err && err.message ? err.message : String(err)}`);
-    e.original = err;
-    throw e;
+  if (!(formData instanceof FormData)) {
+    throw new Error('uploadMeterData expects a FormData instance');
   }
+  const url = buildUrl('/upload-meter');
+  const res = await fetch(url, { method: 'POST', body: formData, credentials: 'include' });
+  return safeJson(res);
 }
 
+// demo endpoints
+export async function startDemo() {
+  return apiCall('/demo/start', { method: 'POST' });
+}
+
+// init ingestion — backend may either spawn or return a CLI snippet; keep flexible
+export async function initIngestion(opts = {}) {
+  // opts: { customer_id, csv_path, rebase_start, delay_seconds, limit, tariff_version_id, plan_name }
+  return apiCall('/demo/ingest/start', { method: 'POST', body: opts });
+}
+
+// upload/validate/save tariff helpers
+export async function validateTariff(tariffData) {
+  return apiCall('/validate', { method: 'POST', body: tariffData });
+}
+export async function saveTariff(tariffData) {
+  return apiCall('/upload-tariff', { method: 'POST', body: tariffData });
+}
+
+/* ---------- convenience/default export ---------- */
 const api = {
   API_BASE,
+  BASE_URL,
   buildUrl,
   apiCall,
+  safeJson,
+  // endpoints
   validateTariff,
   saveTariff,
   listTariffs,
+  listTariffPlans,
   calculateInvoice,
+  previewCalculate,
+  runCalculateAndStore,
   getCustomerBills,
   uploadMeterData,
+  startDemo,
+  initIngestion
 };
 
 export default api;

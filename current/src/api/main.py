@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -12,8 +12,13 @@ import csv
 from dateutil import parser as _dt_parser
 from copy import deepcopy
 import time
+from datetime import timezone
+import subprocess
+import shlex
+from pathlib import Path
+import signal
 
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import NoResultFound, IntegrityError
 import sys, os
@@ -32,6 +37,9 @@ from core.models import CalcRun, TariffVersion, TariffPlan, Invoice
 from core.safe_eval import DEFAULT_FUNCTIONS, ALLOWED_VAR_NAMES
 
 import ast
+from zoneinfo import ZoneInfo
+LOCAL_TZ_NAME = os.environ.get("TARIFF_LOCAL_TZ", "Australia/Melbourne")
+LOCAL_TZ = ZoneInfo(LOCAL_TZ_NAME)
 
 FORBIDDEN_NODE_TYPES = (
     ast.Attribute, ast.Subscript, ast.Lambda, ast.ListComp, ast.SetComp,
@@ -199,6 +207,13 @@ async def upload_meter(file: UploadFile = File(...), customer_id: int | None = F
                 ts = datetime.fromisoformat(raw_ts)
             except Exception:
                 continue
+
+        # Normalize to tariff local naive
+        if ts.tzinfo is not None:
+            ts_local_naive = ts.astimezone(LOCAL_TZ).replace(tzinfo=None)
+        else:
+            ts_local_naive = ts
+
         # parse kwh
         try:
             kwh = Decimal(str(raw_usage).strip())
@@ -208,7 +223,8 @@ async def upload_meter(file: UploadFile = File(...), customer_id: int | None = F
             except Exception:
                 continue
 
-        mr = MeterReading(customer_id=customer.id, timestamp=ts, kwh_used=kwh)
+        mr = MeterReading(customer_id=customer.id, timestamp=ts_local_naive, kwh_used=kwh)
+
         rows.append(mr)
 
     if rows:
@@ -230,12 +246,18 @@ def ingest_meter_reading(payload: SingleMeterReadingIn, db: Session = Depends(ge
     Ingest a single meter row (JSON). Upserts by (customer_id + timestamp) to
     avoid duplicate rows when demo producer retries.
     """
-    # parse timestamp robustly
     try:
         ts = _dt_parser.parse(payload.timestamp)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid timestamp: {payload.timestamp}")
 
+    # Normalize to tariff local wall-time naive (so DB timestamp WITHOUT TIME ZONE stores local wall-time)
+    if ts.tzinfo is not None:
+        # convert aware -> tariff local -> drop tzinfo
+        ts = ts.astimezone(LOCAL_TZ).replace(tzinfo=None)
+    else:
+        # assume incoming naive is already tariff local wall time; keep as-is
+        ts = ts
     # Check for existing reading (unique by customer_id + timestamp)
     try:
         existing = db.execute(
@@ -373,47 +395,81 @@ def calculate_and_store(req: CalcStoreRequest, db: Session = Depends(get_db)):
         logger.info(f"API: Using merged tariff for plan {req.plan_name} (tariff_version {req.tariff_version_id})")
         tariff_override = merged
 
+
+    demo_enabled = bool(os.environ.get("DEMO_CLAMP_TO_LATEST")) or getattr(req, "demo", False)
+
+    latest_ingested_ts = None
+    effective_end = req.end  # default
+
+    if demo_enabled and req.customer_id is not None:
+        try:
+            # Query latest timestamp for this customer from meter_reading table
+            q = text("""
+                SELECT MAX(timestamp) AS latest_ts
+                FROM meter_reading
+                WHERE customer_id = :cid
+            """)
+            row = db.execute(q, {"cid": int(req.customer_id)}).first()
+            latest_ts_val = row[0] if row is not None else None
+            if latest_ts_val is not None:
+                # latest_ts_val is a datetime (naive or tz-aware depending on DB)
+                latest_ingested_ts = latest_ts_val
+                # ensure we compare same types: convert req.end (which may be str/datetime) to datetime
+                try:
+                    req_end_dt = req.end if isinstance(req.end, datetime) else datetime.fromisoformat(str(req.end))
+                except Exception:
+                    # fallback: leave effective_end unchanged
+                    req_end_dt = None
+
+                if req_end_dt is not None:
+                    # If latest_ingested_ts is naive and req_end_dt has tzinfo, you may want to normalize.
+                    # We will convert both to timestamps (UTC) for safe comparison:
+                    def to_utc_ts(dt):
+                        if dt.tzinfo is None:
+                            # assume local naive is server local; treat as UTC for safe compare (or adjust as you want)
+                            return dt.replace(tzinfo=timezone.utc).timestamp()
+                        return dt.astimezone(timezone.utc).timestamp()
+
+                    latest_ts_utc = to_utc_ts(latest_ingested_ts)
+                    req_end_utc = to_utc_ts(req_end_dt)
+
+                    if latest_ts_utc < req_end_utc:
+                        # clamp
+                        effective_end = latest_ingested_ts
+                        logger.info("DEMO: Clamping requested end %s to latest ingested %s for customer %s",
+                                    req.end, latest_ingested_ts, req.customer_id)
+                    else:
+                        effective_end = req.end
+                else:
+                    effective_end = req.end
+        except Exception as e:
+            logger.exception("DEMO: Failed to determine latest ingested timestamp: %s", e)
+            latest_ingested_ts = None
+            effective_end = req.end
+
+    # If a tariff override is present we pass tariff_override as before
+    # Pass effective_end into calculate_bill rather than req.end
+    calc_start = req.start
+    calc_end = effective_end
+
+    # Call your existing calculate function (adapt signature if needed)
+    result = calculate_bill(db, req.customer_id, req.tariff_version_id, calc_start, calc_end, tariff_override=tariff_override)
+
+    # Add demo metadata to result for UI
+    if latest_ingested_ts is not None:
+        try:
+            result["_demo_latest_ingested_ts"] = latest_ingested_ts.isoformat()
+        except Exception:
+            result["_demo_latest_ingested_ts"] = str(latest_ingested_ts)
+    if effective_end is not None:
+        try:
+            result["_demo_effective_end"] = (effective_end.isoformat() if hasattr(effective_end, "isoformat") else str(effective_end))
+        except Exception:
+            result["_demo_effective_end"] = str(effective_end)
     # Pass tariff_override into calculate_bill — update calculate_bill signature to accept this optional override.
     # If calculate_bill doesn't yet accept an override you'll need to add it as described below.
     result = calculate_bill(db, req.customer_id, req.tariff_version_id, req.start, req.end, tariff_override=tariff_override)
     logger.info(f"API: Calculation result - total_cost: {result.get('total_cost', 'N/A')}")
-
-    effective_end = req.end
-    demo_max_ts = None
-    if getattr(req, "demo_live", False):
-        try:
-            # Query DB for latest timestamp for this customer
-            row = db.execute(
-                select(func.max(MeterReading.timestamp)).where(MeterReading.customer_id == req.customer_id)
-            ).scalar_one_or_none()
-            if row is not None:
-                demo_max_ts = row  # this will be a datetime
-                # Use the earlier of requested end and latest ingested reading
-                if demo_max_ts < effective_end:
-                    effective_end = demo_max_ts
-                    logger.info(f"demo_live: capping requested end {req.end} -> {effective_end} based on latest ingested reading")
-            else:
-                # no readings yet; effective_end becomes start (makes calculation return 0 rows)
-                effective_end = req.start
-                logger.info("demo_live: no readings found for customer; effective_end set to start")
-        except Exception as e:
-            logger.exception("demo_live: failed to compute latest ingested timestamp, proceeding with requested end: %s", e)
-
-    # Call the calculation with adjusted end
-    result = calculate_bill(
-        db,
-        req.customer_id,
-        req.tariff_version_id,
-        req.start,
-        effective_end,
-        tariff_override=tariff_override
-    )
-    # Optionally attach info about demo cap
-    if demo_max_ts is not None:
-        result["_demo_latest_ingested_ts"] = demo_max_ts.isoformat()
-        result["_demo_effective_end"] = effective_end.isoformat()
-
-
     # --- compute deterministic checksum string (calls your checksum helper) ---
     try:
         checksum_value = compute_checksum(db, req.customer_id, req.tariff_version_id, req.start, req.end)
@@ -726,3 +782,229 @@ def list_tariffs(db: Session = Depends(get_db)):
     except Exception as e:
         logger.exception("Error listing tariffs: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
+    
+@app.post("/demo/start")
+def demo_start(db: Session = Depends(get_db)):
+    """
+    Create (or reuse) a short-lived demo customer and return customer_id.
+    Use this id when running the external stream_ingest tool (--customer-id).
+    """
+    try:
+        demo = Customer(name=f"demo-{int(time.time())}")
+        db.add(demo)
+        db.commit()
+        db.refresh(demo)
+        return {"customer_id": demo.id}
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class PreviewCalcRequest(BaseModel):
+    customer_id: int
+    tariff_version_id: int
+    start: datetime
+    end: datetime
+    plan_name: Optional[str] = None
+    tariff_override: Optional[Dict[str, Any]] = None
+
+@app.post("/calculate/preview")
+def calculate_preview(req: PreviewCalcRequest, db: Session = Depends(get_db)):
+    """
+    Lightweight preview calculation: calls calculate_bill and returns result without storing calc_run or creating invoice.
+    Useful for live chart polling during demo ingestion.
+    """
+    try:
+        # if plan_name provided, merge variant into canonical as in /calculate
+        tariff_override = None
+        if req.plan_name:
+            tv_row = db.get(TariffVersion, req.tariff_version_id)
+            if not tv_row:
+                raise HTTPException(status_code=404, detail=f"Tariff version {req.tariff_version_id} not found")
+            tariff_override = merge_variant_into_tariff(tv_row.canonical_json or {}, req.plan_name)
+
+        result = calculate_bill(db, req.customer_id, req.tariff_version_id, req.start, req.end, tariff_override=tariff_override)
+        # don't compute checksum/upsert/invoice here
+        return result
+    except Exception as e:
+        logger.exception("Preview calc failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/demo/ingest/start")
+def demo_ingest_start(payload: Optional[Dict[str, Any]] = Body(None), request: Request = None):
+    """
+    Informational endpoint for demo ingestion.
+
+    Behavior:
+      - If env DEMO_INGEST_SPAWN is truthy ("1"/"true"/"yes"), attempt to spawn
+        tools/demo_ingest/stream_ingest.py server-side using the same Python interpreter.
+      - Otherwise return a CLI string that the client can run on a host that has
+        the repository files available.
+
+    NOTE: This does NOT perform any authentication. Only enable DEMO_INGEST_SPAWN
+    in trusted dev/test environments.
+    """
+    payload = payload or {}
+    # exact keys accepted from frontend:
+    #   customer_id, csv_path, rebase_start, delay_seconds, limit, base, plan_name, tariff_version_id
+    customer_id = payload.get("customer_id")
+    csv_path = payload.get("csv_path") or "current/src/data/Sample Meter Data.cleaned.csv"
+    rebase_start = payload.get("rebase_start")
+    delay_seconds = payload.get("delay_seconds", 5)
+    limit = payload.get("limit", 288)
+    base = payload.get("base") or (str(request.base_url).rstrip('/') if request is not None else "http://127.0.0.1:8000")
+    plan_name = payload.get("plan_name")
+    tariff_version_id = payload.get("tariff_version_id")
+
+    # Build fallback CLI text (frontend will copy this if spawn not permitted)
+    cli = (
+        'python3 tools/demo_ingest/stream_ingest.py \\\n'
+        f'  --csv "{csv_path}" \\\n'
+        f'  --delay {delay_seconds} \\\n'
+        f'  --customer-id {customer_id or "<customer-id>"} \\\n'
+        f'  --base {base} \\\n'
+        f'  --rebase-start "{rebase_start or "2023-01-08T00:00:00+10:00"}" \\\n'
+        f'  --limit {limit}'
+    )
+
+    # If server-side spawn is not allowed, return CLI fallback (safe)
+    spawn_allowed = os.environ.get("DEMO_INGEST_SPAWN", "false").lower() in ("1", "true", "yes")
+    if not spawn_allowed:
+        return {
+            "started": False,
+            "message": "Demo ingestion is client-driven on this host. Set DEMO_INGEST_SPAWN=true to enable server-side spawn.",
+            "cli": cli,
+            "echo": payload
+        }
+
+    # Compute repo_root from this file's location.
+    # NOTE: current/src/api/main.py -> repo_root is parents[3]
+    repo_root = Path(__file__).resolve().parents[3]
+    script_rel = Path("tools/demo_ingest/stream_ingest.py")
+    script_path = (repo_root / script_rel).resolve()
+
+    if not script_path.exists():
+        return {
+            "started": False,
+            "message": f"Ingest script not found at {script_path}. Run the CLI instead.",
+            "cli": cli,
+            "echo": payload
+        }
+
+    # Build args using same python interpreter used by this process
+    python_exec = sys.executable or "python3"
+    args = [python_exec, str(script_path), "--csv", csv_path, "--delay", str(delay_seconds)]
+    if customer_id is not None:
+        args += ["--customer-id", str(customer_id)]
+    if rebase_start:
+        args += ["--rebase-start", str(rebase_start)]
+    if limit:
+        args += ["--limit", str(limit)]
+    if base:
+        args += ["--base", str(base)]
+
+    cli_str = " ".join(shlex.quote(a) for a in args)
+
+    # Prepare log directory: <repo_root>/tmp/demo_ingest_logs
+    logs_dir = repo_root / "tmp" / "demo_ingest_logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    ts = int(time.time())
+    stdout_path = logs_dir / f"ingest-{ts}.out"
+    stderr_path = logs_dir / f"ingest-{ts}.err"
+
+    # Spawn process detached (writing stdout/stderr to files)
+    try:
+        out_f = open(stdout_path, "a")
+        err_f = open(stderr_path, "a")
+        proc = subprocess.Popen(args, stdout=out_f, stderr=err_f, cwd=str(repo_root))
+    except Exception as e:
+        logger.exception("Failed to spawn ingest script: %s", e)
+        return {
+            "started": False,
+            "message": f"Failed to spawn ingest script: {e}",
+            "cli": cli,
+            "echo": payload
+        }
+
+    # Persist a pid registry at <repo_root>/tmp/demo_ingest_logs/pids.json
+    try:
+        pids_file = logs_dir / "pids.json"
+        existing = {}
+        if pids_file.exists():
+            try:
+                existing = json.loads(pids_file.read_text())
+            except Exception:
+                existing = {}
+        existing[str(proc.pid)] = {
+            "started_at": ts,
+            "args": args,
+            "stdout": str(stdout_path),
+            "stderr": str(stderr_path),
+            "customer_id": customer_id
+        }
+        pids_file.write_text(json.dumps(existing, indent=2))
+    except Exception:
+        logger.exception("Failed to persist pid registry")
+
+    logger.info("Spawned ingest process pid=%s cli=%s", proc.pid, cli_str)
+
+    return {
+        "started": True,
+        "pid": proc.pid,
+        "cli": cli,
+        "log_stdout": str(stdout_path),
+        "log_stderr": str(stderr_path)
+    }
+@app.post("/demo/ingest/stop")
+def demo_ingest_stop(payload: Dict[str, Any] = Body(...)):
+    """
+    Stop an ingestion process by pid (body: {"pid": <pid>}) or by customer_id (body: {"customer_id": <id>}).
+    """
+    repo_root = Path(__file__).resolve().parents[3]
+    logs_dir = repo_root / "tmp" / "demo_ingest_logs"
+    pids_file = logs_dir / "pids.json"
+
+    pid = payload.get("pid")
+    customer_id = payload.get("customer_id")
+
+    if not pids_file.exists():
+        return {"stopped": False, "message": "No pid registry found."}
+
+    try:
+        data = json.loads(pids_file.read_text())
+    except Exception:
+        data = {}
+
+    target_pid = None
+    if pid:
+        target_pid = int(pid)
+    elif customer_id:
+        # find pid by customer_id
+        for p_k, meta in data.items():
+            if meta.get("customer_id") == customer_id:
+                target_pid = int(p_k)
+                break
+
+    if target_pid is None:
+        return {"stopped": False, "message": "No matching pid found in registry."}
+
+    try:
+        os.kill(target_pid, signal.SIGTERM)
+    except ProcessLookupError:
+        # already gone; remove from registry
+        if str(target_pid) in data:
+            del data[str(target_pid)]
+            pids_file.write_text(json.dumps(data, indent=2))
+        return {"stopped": False, "message": "Process not found (already exited).", "pid": target_pid}
+    except PermissionError:
+        return {"stopped": False, "message": "Permission denied when stopping pid", "pid": target_pid}
+    except Exception as e:
+        logger.exception("Failed to stop pid %s: %s", target_pid, e)
+        return {"stopped": False, "message": str(e)}
+
+    # remove from pid registry if present
+    if str(target_pid) in data:
+        del data[str(target_pid)]
+        pids_file.write_text(json.dumps(data, indent=2))
+
+    return {"stopped": True, "pid": target_pid}

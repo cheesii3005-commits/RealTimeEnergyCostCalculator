@@ -3,7 +3,8 @@ import { Box, Button, Typography, Paper, Stack, TextField, Alert, CircularProgre
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { useNavigate } from 'react-router-dom';
-import { calculateInvoice, listTariffPlans } from '../utils/api'; // <-- added listTariffPlans import
+import { BASE_URL } from '../utils/api';
+import { calculateInvoice, listTariffPlans, initIngestion, initIngestion as initIngestionFn } from '../utils/api';
 import { loadTariffsIndex } from '../utils/tariffLoader';
 
 export default function ProcessData() {
@@ -33,6 +34,11 @@ export default function ProcessData() {
   const [uploadedCustomerId, setUploadedCustomerId] = useState(null);
   const _isFirstProviderEffect = useRef(true);
   const [loadingTariffs, setLoadingTariffs] = useState(true);
+  const [isDemo, setIsDemo] = useState(false);
+  const demoActive = localStorage.getItem('demo_active') === 'true';
+  const demoCustomerId = Number(localStorage.getItem('demo_customer_id') || sessionStorage.getItem('uploadedCustomerId') || 0);
+  const demoStart = localStorage.getItem('demo_start');
+  const demoEnd = localStorage.getItem('demo_end');
 
   useEffect(() => {
     const today = new Date();
@@ -202,9 +208,12 @@ export default function ProcessData() {
       setError('Please select a plan for the provider.');
       return;
     }
-    if (!startDate || !endDate || !userName) {
-      setError('Please fill all required fields.');
-      return;
+
+    if (!demoActive) {
+      if (!startDate || !endDate || !userName) {
+        setError('Please fill all required fields.');
+        return;
+      }
     }
 
     setError('');
@@ -216,11 +225,13 @@ export default function ProcessData() {
 
     setCurrentStep(4);
 
+    const startToUse = demoActive ? demoStart : (startDate + 'T00:00:00');
+    const endToUse = demoActive ? demoEnd : (endDate + 'T00:00:00');
     const startIso = (() => {
-      try { return new Date(startDate + 'T00:00:00').toISOString(); } catch (e) { return startDate; }
+      try { return new Date(startToUse).toISOString(); } catch (e) { return startToUse; }
     })();
     const endIso = (() => {
-      try { return new Date(endDate + 'T00:00:00').toISOString(); } catch (e) { return endDate; }
+      try { return new Date(endToUse).toISOString(); } catch (e) { return endToUse; }
     })();
 
     if (cid && tariffVersionId) {
@@ -384,6 +395,77 @@ export default function ProcessData() {
     }, 1200);
   };
 
+async function initialiseIngestion() {
+  if (!demoCustomerId) {
+    setError('No demo customer id found. Please start the demonstration first.');
+    return;
+  }
+  if (!(selectedPlanFile || selectedPlanTvId)) {
+    setError('Please select a tariff plan before initialising ingestion.');
+    return;
+  }
+  setError('');
+  setLoading(true);
+
+  // persist current selections for Analysis page to read
+  const savedTv = String(selectedPlanTvId || selectedPlanFile);
+  localStorage.setItem('selected_tariff_version', savedTv);
+  localStorage.setItem('selected_plan', selectedVariantKey || '');
+
+  // Use the repo CSV path you already used in CLI:
+  const csvPath = "current/src/data/Sample Meter Data.cleaned.csv";
+
+  try {
+  const resp = await initIngestion({
+    customer_id: demoCustomerId,
+    csv_path: csvPath,
+    rebase_start: demoStart,    // e.g. "2023-01-08T00:00:00+10:00"
+    delay_seconds: 5,
+    limit: 288,
+    tariff_version_id: selectedPlanTvId || null,
+    plan_name: selectedVariantKey || null,
+    base: BASE_URL, // <--- use imported BASE_URL
+  });
+
+    // resp may be { started: true, pid, cli } or { cli } or { started:false, message: '...' }
+    if (resp && resp.started) {
+      localStorage.setItem('demo_ingestion_started', 'true');
+      if (resp.pid) localStorage.setItem('demo_ingest_pid', String(resp.pid));
+      if (resp.cli) localStorage.setItem('demo_ingest_cli', resp.cli);
+      alert('Ingestion started server-side (pid=' + (resp.pid || 'unknown') + '). You will be taken to Analysis.');
+      navigate('/analysis');
+      return;
+    }
+
+    // if server returned just CLI snippet (common on restricted hosts)
+    if (resp && resp.cli) {
+      try { await navigator.clipboard.writeText(resp.cli); } catch (e) { /* ignore */ }
+      localStorage.setItem('demo_ingest_cli', resp.cli);
+      alert('Server provided a CLI for ingestion (copied to clipboard). Paste & run it on the host to start ingestion.');
+      // still navigate to analysis — user can start CLI & charts will pick up when preview runs
+      navigate('/analysis');
+      return;
+    }
+
+    // fallback
+    alert('Ingestion request returned: ' + (resp && resp.message ? resp.message : JSON.stringify(resp)));
+  } catch (err) {
+    console.error('Initialise ingestion failed', err);
+    // if backend included a CLI in error.body or err.body, show it
+    const cli = (err && err.body && err.body.cli) || (err && err.cli) || null;
+    if (cli) {
+      try { await navigator.clipboard.writeText(cli); } catch (e) {}
+      localStorage.setItem('demo_ingest_cli', cli);
+      alert('Server could not spawn process but returned CLI (copied to clipboard). Run it on the host.');
+    } else {
+      alert('Failed to start ingestion: ' + (err.message || JSON.stringify(err)));
+    }
+  } finally {
+    setLoading(false);
+  }
+}
+
+
   const providers = providersList.length ? providersList : ['Origin Energy', 'AGL', 'Shell Energy', 'Other'];
 
   const renderStepContent = () => {
@@ -452,9 +534,38 @@ export default function ProcessData() {
 
             <Stack direction="row" spacing={2} justifyContent="center">
               <Button variant="outlined" onClick={() => setCurrentStep(0)}>Back</Button>
-              <Button variant="contained" onClick={() => setCurrentStep(1)} disabled={!(selectedProvider || customProvider) || !(selectedPlanFile || selectedPlanTvId)}>Next</Button>
+              <Button
+                variant="contained"
+                onClick={() => {
+                  // In demo mode jump straight to Analysis (no date prompts)
+                  if (demoActive) {
+                    // persist selection for Analysis page
+                    localStorage.setItem('selected_tariff_version', String(selectedPlanTvId || selectedPlanFile));
+                    localStorage.setItem('selected_plan', selectedVariantKey || '');
+                    navigate('/analysis');
+                    return;
+                  }
+                  setCurrentStep(1);
+                }}
+                disabled={!(selectedProvider || customProvider) || !(selectedPlanFile || selectedPlanTvId)}
+              >
+                Next
+              </Button>
             </Stack>
+            <Box sx={{ mt: 2, textAlign: 'center' }}>
+              <Typography variant="body2" color="text.secondary">
+                Demo ingestion: {localStorage.getItem('demo_ingestion_started') === 'true' ? 'Running' : 'Not started'}
+              </Typography>
+              <Stack direction="row" spacing={1} justifyContent="center" sx={{ mt:1 }}>
+                <Button variant="contained" onClick={initialiseIngestion} disabled={localStorage.getItem('demo_ingestion_started') === 'true' || loading}>
+                  {loading ? 'Initialising...' : 'Initialise Ingestion'}
+                </Button>
+                <Button variant="outlined" onClick={() => navigate('/analysis')}>Go to Analysis</Button>
+              </Stack>
+            </Box>
           </Paper>
+
+          
         );
 
       case 1:

@@ -1,0 +1,90 @@
+{
+  "159479": {
+    "started_at": 1763546874,
+    "args": [
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/.venv/bin/python3",
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py",
+      "--csv",
+      "current/src/data/Sample Meter Data.cleaned.csv",
+      "--delay",
+      "5",
+      "--customer-id",
+      "8",
+      "--rebase-start",
+      "2023-01-08T00:00:00+10:00",
+      "--limit",
+      "288",
+      "--base",
+      "http://127.0.0.1:8000"
+    ],
+    "stdout": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763546874.out",
+    "stderr": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763546874.err",
+    "customer_id": 8
+  },
+  "164110": {
+    "started_at": 1763547289,
+    "args": [
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/.venv/bin/python3",
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py",
+      "--csv",
+      "current/src/data/Sample Meter Data.cleaned.csv",
+      "--delay",
+      "5",
+      "--customer-id",
+      "9",
+      "--rebase-start",
+      "2023-01-08T00:00:00+10:00",
+      "--limit",
+      "288",
+      "--base",
+      "http://127.0.0.1:8000"
+    ],
+    "stdout": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763547289.out",
+    "stderr": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763547289.err",
+    "customer_id": 9
+  },
+  "168041": {
+    "started_at": 1763547727,
+    "args": [
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/.venv/bin/python3",
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py",
+      "--csv",
+      "current/src/data/Sample Meter Data.cleaned.csv",
+      "--delay",
+      "5",
+      "--customer-id",
+      "10",
+      "--rebase-start",
+      "2023-01-08T00:00:00+10:00",
+      "--limit",
+      "288",
+      "--base",
+      "http://127.0.0.1:8000"
+    ],
+    "stdout": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763547727.out",
+    "stderr": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763547727.err",
+    "customer_id": 10
+  },
+  "175354": {
+    "started_at": 1763548426,
+    "args": [
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/.venv/bin/python3",
+      "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tools/demo_ingest/stream_ingest.py",
+      "--csv",
+      "current/src/data/Sample Meter Data.cleaned.csv",
+      "--delay",
+      "5",
+      "--customer-id",
+      "11",
+      "--rebase-start",
+      "2023-01-08T00:00:00+10:00",
+      "--limit",
+      "288",
+      "--base",
+      "http://127.0.0.1:8000"
+    ],
+    "stdout": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763548426.out",
+    "stderr": "/home/chee7/Swinburne/Sem5/COS40005/COS40005---Capstone-A/tmp/demo_ingest_logs/ingest-1763548426.err",
+    "customer_id": 11
+  }
+}
