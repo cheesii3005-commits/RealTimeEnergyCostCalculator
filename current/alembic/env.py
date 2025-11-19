@@ -1,4 +1,3 @@
-# current/alembic/env.py
 import sys
 import os
 import logging

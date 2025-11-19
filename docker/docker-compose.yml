@@ -1,5 +1,17 @@
 # docker/docker-compose.yml
 services:
+  demo-ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile.demo-ingest  # or reuse existing python image
+    image: capstone-demo-ingest:latest
+    volumes:
+      - ./demo_data:/app/demo_data:ro   # mount the CSV(s)
+    environment:
+      - DEMO_API_BASE=http://backend:8000  # set to internal service name if using docker network
+    command: ["python", "tools/demo_ingest/stream_ingest.py", "--csv", "/app/demo_data/demo.csv", "--delay", "5"]
+    depends_on:
+      - db
   db:
     image: postgres:16
     container_name: energy-db

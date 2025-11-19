@@ -13,7 +13,7 @@ from dateutil import parser as _dt_parser
 from copy import deepcopy
 import time
 
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import NoResultFound, IntegrityError
 import sys, os
@@ -112,6 +112,7 @@ class CalcStoreRequest(BaseModel):
     end: datetime
     force: Optional[bool] = False
     plan_name: Optional[str] = None   
+    demo_live: Optional[bool] = False
 
 
 # Add OPTIONS handlers for CORS preflight
@@ -217,6 +218,68 @@ async def upload_meter(file: UploadFile = File(...), customer_id: int | None = F
 
     return {"customer_id": customer.id, "inserted": inserted, "file_filename": file.filename}
 
+class SingleMeterReadingIn(BaseModel):
+    customer_id: int
+    timestamp: str  # ISO or human parseable — we'll parse to datetime
+    kwh: float
+    kva: float | None = None
+
+@app.post("/ingest/meter-reading")
+def ingest_meter_reading(payload: SingleMeterReadingIn, db: Session = Depends(get_db)):
+    """
+    Ingest a single meter row (JSON). Upserts by (customer_id + timestamp) to
+    avoid duplicate rows when demo producer retries.
+    """
+    # parse timestamp robustly
+    try:
+        ts = _dt_parser.parse(payload.timestamp)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid timestamp: {payload.timestamp}")
+
+    # Check for existing reading (unique by customer_id + timestamp)
+    try:
+        existing = db.execute(
+            select(MeterReading).where(
+                MeterReading.customer_id == payload.customer_id,
+                MeterReading.timestamp == ts
+            )
+        ).scalars().first()
+    except Exception:
+        existing = None
+
+    if existing:
+        # Update if values differ (idempotent)
+        changed = False
+        if float(existing.kwh_used) != float(payload.kwh):
+            existing.kwh_used = payload.kwh
+            changed = True
+        if payload.kva is not None and (existing.kva_demand is None or float(existing.kva_demand) != float(payload.kva)):
+            existing.kva_demand = payload.kva
+            changed = True
+        if changed:
+            try:
+                db.add(existing)
+                db.commit()
+            except Exception as e:
+                db.rollback()
+                raise HTTPException(status_code=500, detail="DB write error while updating reading.")
+        return {"status": "updated", "timestamp": ts.isoformat()}
+    else:
+        # Insert new reading
+        try:
+            mr = MeterReading(customer_id=payload.customer_id, timestamp=ts, kwh_used=payload.kwh, kva_demand=payload.kva)
+            db.add(mr)
+            db.commit()
+            db.refresh(mr)
+            return {"status": "inserted", "id": mr.id, "timestamp": ts.isoformat()}
+        except IntegrityError:
+            db.rollback()
+            # race condition — try to return existing
+            return {"status": "exists", "timestamp": ts.isoformat()}
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(status_code=500, detail=f"DB insert error: {e}")
+
 def merge_variant_into_tariff(canonical: Dict[str, Any], variant_key: str) -> Dict[str, Any]:
     """
     Return a *new* tariff JSON (deepcopy) that has the variant overrides applied.
@@ -314,6 +377,42 @@ def calculate_and_store(req: CalcStoreRequest, db: Session = Depends(get_db)):
     # If calculate_bill doesn't yet accept an override you'll need to add it as described below.
     result = calculate_bill(db, req.customer_id, req.tariff_version_id, req.start, req.end, tariff_override=tariff_override)
     logger.info(f"API: Calculation result - total_cost: {result.get('total_cost', 'N/A')}")
+
+    effective_end = req.end
+    demo_max_ts = None
+    if getattr(req, "demo_live", False):
+        try:
+            # Query DB for latest timestamp for this customer
+            row = db.execute(
+                select(func.max(MeterReading.timestamp)).where(MeterReading.customer_id == req.customer_id)
+            ).scalar_one_or_none()
+            if row is not None:
+                demo_max_ts = row  # this will be a datetime
+                # Use the earlier of requested end and latest ingested reading
+                if demo_max_ts < effective_end:
+                    effective_end = demo_max_ts
+                    logger.info(f"demo_live: capping requested end {req.end} -> {effective_end} based on latest ingested reading")
+            else:
+                # no readings yet; effective_end becomes start (makes calculation return 0 rows)
+                effective_end = req.start
+                logger.info("demo_live: no readings found for customer; effective_end set to start")
+        except Exception as e:
+            logger.exception("demo_live: failed to compute latest ingested timestamp, proceeding with requested end: %s", e)
+
+    # Call the calculation with adjusted end
+    result = calculate_bill(
+        db,
+        req.customer_id,
+        req.tariff_version_id,
+        req.start,
+        effective_end,
+        tariff_override=tariff_override
+    )
+    # Optionally attach info about demo cap
+    if demo_max_ts is not None:
+        result["_demo_latest_ingested_ts"] = demo_max_ts.isoformat()
+        result["_demo_effective_end"] = effective_end.isoformat()
+
 
     # --- compute deterministic checksum string (calls your checksum helper) ---
     try:

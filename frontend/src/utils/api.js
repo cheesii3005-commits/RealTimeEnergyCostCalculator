@@ -125,9 +125,8 @@ export async function listTariffPlans(tariffVersionId) {
   return res.json();
 }
 
-export async function calculateInvoice(cid, tvId, startIso, endIso, force = false, planName = null) {
+export async function calculateInvoice(cid, tvId, startIso, endIso, force = false, planName = null, demoLive = false) {
   const url = `${API_BASE}/calculate`;
-  // some backends expect 19-char ISO without trailing Z; keep the previous format you've used:
   const start = (startIso || '').slice(0, 19);
   const end = (endIso || '').slice(0, 19);
 
@@ -140,6 +139,7 @@ export async function calculateInvoice(cid, tvId, startIso, endIso, force = fals
   };
 
   if (planName) body.plan_name = planName;
+  if (demoLive) body.demo_live = true;
 
   const res = await fetch(url, {
     method: 'POST',
